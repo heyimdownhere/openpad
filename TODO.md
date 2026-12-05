@@ -6,6 +6,12 @@ should not be needed at any point.
 
 Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 
+## Principles (every item below is judged against these)
+
+1. **Easy to use / good UI/UX.** One screen to walk. Connect → Start in at most two taps. It must be usable one-handed while walking, and nothing needs explaining.
+2. **Small and quick.** No frameworks, no dependencies, no build step. The whole app is **≤ 50 KB** uncompressed (excluding the icon). First paint **< 1 s** on the phone, and controls respond instantly.
+3. **Privacy.** Nothing leaves the phone. No accounts, analytics, CDNs, fonts or network calls of any kind. Local troubleshooting logs record **device and protocol events only, never personal details**.
+
 ## 0. Verify on the device (before writing BLE code)
 - [ ] Force-stop KS Fit and confirm the C2S shows up in nRF Connect as `KS-AP-C2S`
 - [ ] Read Supported Speed Range (`0x2AD4`) and note the min, max and step
@@ -49,14 +55,28 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] Send no commands on connect except Request Control
 - [ ] Keep the screen awake during a session (Wake Lock API)
 
-## 6. App shell / install
-- [ ] Single `index.html` + `js/` modules, no build step
+## 6. Troubleshooting log (local only)
+- [ ] Ring buffer of the last ~500 entries, kept in IndexedDB on the phone and cleared on demand
+- [ ] **Logs:** connection state changes, GATT errors, raw protocol bytes (control-point commands/responses, status events, treadmill data packets), app version, browser version
+- [ ] **Never logs:** names, emails, location, Bluetooth addresses (shown masked: `XX:XX:XX:XX:14:FD`), session history, or anything typed by the user
+- [ ] Timestamps relative to app start (`+12.4s`), not wall-clock dates
+- [ ] "Copy log" / "Download log" button in a tucked-away settings screen. Sharing is always a manual action by me
+- [ ] Unit test: the log writer rejects or masks anything that looks like an address, email or free text
+
+## 7. App shell / install
+- [ ] Single `index.html` + `js/` modules, no build step, no third-party code
+- [ ] Enforce the size budget: a test/script fails if the app exceeds 50 KB
+- [ ] Content-Security-Policy `connect-src 'none'` plus self-only scripts and styles, so the app *cannot* make network requests
+- [ ] No user profile: calories come from the treadmill, so there's no weight, age or height to store
 - [ ] Phone-first layout with large touch targets, readable while walking
+- [ ] Main screen: big live speed, START/STOP, − / +, distance/time/calories. History and settings one tap away
+- [ ] Dark theme by default (follows the system), high contrast, works in landscape and portrait
+- [ ] Haptic tap feedback on controls (Vibration API)
 - [ ] `manifest.json` + icon so it can be added to the home screen and opened full screen
 - [ ] Dev loop documented: local server + `adb reverse tcp:8000 tcp:8000` → `http://localhost:8000` on the phone
 - [ ] Clear message when Web Bluetooth isn't available (wrong browser, or not HTTPS)
 
-## 7. Tests
+## 8. Tests
 - [ ] Unit tests for the Treadmill Data, status and control-response parsers, using the captured fixtures
 - [ ] Unit tests for command encoding (speed → bytes, clamping)
 - [ ] Manual test checklist: connect, start, speed up/down, remote stop, disconnect mid-walk, reconnect
