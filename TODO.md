@@ -9,7 +9,7 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 ## Principles (every item below is judged against these)
 
 1. **Easy to use / good UI/UX.** One screen to walk. Connect → Start in at most two taps. It must be usable one-handed while walking, and nothing needs explaining.
-2. **Small and quick.** No frameworks, no dependencies, no build step. The whole app is **≤ 50 KB** uncompressed (excluding the icon). First paint **< 1 s** on the phone, and controls respond instantly.
+2. **Small and quick.** No frameworks, no dependencies, no build step. Keep the app as small as practical; size is a goal, not a hard limit. First paint **< 1 s** on the phone, and controls respond instantly.
 3. **Privacy.** Nothing leaves the phone. No accounts, analytics, CDNs, fonts or network calls of any kind. Local troubleshooting logs record **device and protocol events only, never personal details**.
 
 ## 0. Verify on the device (before writing BLE code)
@@ -65,7 +65,6 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## 7. App shell / install
 - [ ] Single `index.html` + `js/` modules, no build step, no third-party code
-- [ ] Enforce the size budget: a test/script fails if the app exceeds 50 KB
 - [ ] Content-Security-Policy `connect-src 'none'` plus self-only scripts and styles, so the app *cannot* make network requests
 - [ ] No user profile: calories come from the treadmill, so there's no weight, age or height to store
 - [ ] Phone-first layout with large touch targets, readable while walking

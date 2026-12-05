@@ -11,7 +11,7 @@ A private, tracker-free controller for the KingSmith WalkingPad C2S
 ## Principles
 
 1. **Easy to use.** One screen, two taps to start walking, usable one-handed.
-2. **Small and quick.** No frameworks or dependencies, under 50 KB, opens instantly.
+2. **Small and quick.** No frameworks or dependencies, kept as small as practical, opens instantly.
 3. **Private.** Nothing leaves the phone. Troubleshooting logs are local and never contain personal details.
 
 It runs as a web app in Chrome on Android (Web Bluetooth) and can be added to
