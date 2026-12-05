@@ -1,0 +1,174 @@
+// Web Bluetooth connection to an FTMS treadmill.
+// Emits: 'state' {state}, 'data' {...reading}, 'status' {...event}, 'range' {...}
+import { UUID, OP, cmd, toHex, parseTreadmillData, parseSpeedRange, parseControlResponse, parseStatus } from './parse.js';
+
+const CMD_TIMEOUT = 3000;
+const BACKOFF = [1000, 2000, 4000, 8000, 15000];
+const ACTIONS = { [OP.requestControl]: 'control', [OP.setSpeed]: 'speed', [OP.start]: 'start', [OP.stopPause]: 'stop', [OP.reset]: 'reset' };
+
+export class Treadmill extends EventTarget {
+  constructor(log) {
+    super();
+    this.log = log;
+    this.device = null;
+    this.state = 'disconnected';
+    this.range = null;
+    this.chars = {};
+    this.pending = null; // { opcode, resolve, reject, timer }
+    this.queue = Promise.resolve();
+    this.wanted = false; // user wants to be connected (drives auto-reconnect)
+    this.attempt = 0;
+  }
+
+  static get supported() { return !!globalThis.navigator?.bluetooth; }
+
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+
+  setState(state) {
+    if (state === this.state) return;
+    this.state = state;
+    this.log.add('ble.state', { state });
+    this.emit('state', { state });
+  }
+
+  /** Must be called from a user gesture (shows the device picker). */
+  async pick() {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [UUID.service] }, { namePrefix: 'KS-' }],
+      optionalServices: [UUID.service],
+    });
+    this.use(device);
+    return this.connect();
+  }
+
+  /** Reconnect to a previously chosen device without the picker, if the browser allows it. */
+  async restore() {
+    if (!navigator.bluetooth.getDevices) return false;
+    const devices = await navigator.bluetooth.getDevices().catch(() => []);
+    if (!devices.length) return false;
+    this.use(devices[0]);
+    await this.connect().catch(() => {});
+    return true;
+  }
+
+  use(device) {
+    if (this.device === device) return;
+    this.device = device;
+    this.log.add('ble.device', { name: device.name || 'unknown' });
+    device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
+  }
+
+  async connect() {
+    this.wanted = true;
+    this.setState('connecting');
+    try {
+      const server = await this.device.gatt.connect();
+      const svc = await server.getPrimaryService(UUID.service);
+      const get = (u) => svc.getCharacteristic(u).catch(() => null);
+      const [data, cp, status, range] = await Promise.all(
+        [UUID.treadmillData, UUID.controlPoint, UUID.machineStatus, UUID.speedRange].map(get));
+      if (!data || !cp) throw new Error('treadmill data/control point missing');
+      this.chars = { data, cp, status };
+
+      if (range) {
+        this.range = parseSpeedRange(await range.readValue());
+        if (this.range) { this.log.add('ble.range', this.range); this.emit('range', this.range); }
+      }
+      cp.addEventListener('characteristicvaluechanged', (e) => this.onResponse(e.target.value));
+      data.addEventListener('characteristicvaluechanged', (e) => this.emit('data', parseTreadmillData(e.target.value)));
+      status?.addEventListener('characteristicvaluechanged', (e) => this.onStatus(e.target.value));
+      await cp.startNotifications();
+      await data.startNotifications();
+      await status?.startNotifications();
+
+      this.attempt = 0;
+      this.setState('connected');
+      await this.command(cmd.requestControl()).catch(() => {});
+    } catch (err) {
+      this.log.add('ble.error', { during: 'connect', msg: err.message || String(err) });
+      // Not a treadmill / no FTMS: retrying won't help.
+      if (/missing|No Services|not found/i.test(err.message)) this.wanted = false;
+      if (this.device?.gatt.connected) this.device.gatt.disconnect(); // fires onDisconnect
+      else this.onDisconnect();
+      throw err;
+    }
+  }
+
+  disconnect() {
+    this.wanted = false;
+    clearTimeout(this.retryTimer);
+    this.device?.gatt.connected ? this.device.gatt.disconnect() : this.setState('disconnected');
+  }
+
+  onDisconnect() {
+    if (this.pending) { clearTimeout(this.pending.timer); this.pending.reject(new Error('disconnected')); this.pending = null; }
+    this.chars = {};
+    this.setState('disconnected');
+    if (!this.wanted || !this.device) return;
+    const delay = BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)];
+    this.log.add('ble.retry', { inMs: delay, attempt: this.attempt });
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.wanted && this.connect().catch(() => {}), delay);
+  }
+
+  onStatus(value) {
+    const ev = parseStatus(value);
+    this.log.add('ftms.status', { hex: toHex(value), type: ev.type });
+    if (ev.type === 'controlLost') this.command(cmd.requestControl()).catch(() => {});
+    this.emit('status', ev);
+  }
+
+  onResponse(value) {
+    const res = parseControlResponse(value);
+    this.log.add('ftms.rx', { hex: toHex(value), result: res?.text || 'unparsed' });
+    const p = this.pending;
+    if (!res || !p || res.opcode !== p.opcode) return;
+    clearTimeout(p.timer);
+    this.pending = null;
+    res.ok ? p.resolve(res) : p.reject(Object.assign(new Error(res.text), { res }));
+  }
+
+  /**
+   * Send a control-point command and wait for its response. Commands are
+   * serialized, except `urgent` ones (STOP), which cancel whatever is waiting
+   * and go out immediately.
+   */
+  command(bytes, { urgent = false } = {}) {
+    if (urgent) {
+      this.gen = (this.gen || 0) + 1; // drop everything still queued
+      if (this.pending) {
+        clearTimeout(this.pending.timer);
+        this.pending.reject(new Error('superseded'));
+        this.pending = null;
+      }
+    }
+    const gen = this.gen || 0;
+    const run = () => new Promise((resolve, reject) => {
+      const cp = this.chars.cp;
+      if (!cp) return reject(new Error('not connected'));
+      if (!urgent && gen !== (this.gen || 0)) return reject(new Error('cancelled by stop'));
+      const opcode = bytes[0];
+      this.log.add('ftms.tx', { hex: toHex(bytes), action: ACTIONS[opcode] || 'other' });
+      const timer = setTimeout(() => {
+        this.pending = null;
+        this.log.add('ftms.timeout', { action: ACTIONS[opcode] || 'other' });
+        reject(new Error('no response'));
+      }, CMD_TIMEOUT);
+      this.pending = { opcode, resolve, reject, timer };
+      cp.writeValueWithResponse(bytes).catch((err) => {
+        clearTimeout(timer);
+        this.pending = null;
+        this.log.add('ble.error', { during: 'write', msg: err.message });
+        reject(err);
+      });
+    });
+    if (urgent) return run();
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  start() { return this.command(cmd.start()); }
+  stop() { return this.command(cmd.stop(), { urgent: true }); }
+  setSpeed(kmh) { return this.command(cmd.setSpeed(kmh, this.range)); }
+}

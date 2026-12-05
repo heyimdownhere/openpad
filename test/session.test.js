@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SessionTracker } from '../js/session.js';
+import { toCSV, totals } from '../js/store.js';
+
+function clock() { const c = { t: 0, now: () => c.t }; return c; }
+
+test('session starts on movement and ends after the grace period', () => {
+  const c = clock(); const ended = [];
+  const s = new SessionTracker({ now: c.now, grace: 60_000, onEnd: (x) => ended.push(x) });
+  assert.equal(s.update({ speed: 0, distance: 0 }), null, 'no session while stopped');
+  for (let i = 0; i <= 120; i++) { c.t = i * 1000; s.update({ speed: 3.6, distance: i, energy: Math.floor(i / 20) }); }
+  c.t = 121_000; s.update({ speed: 0, distance: 120 });
+  c.t = 150_000; assert.equal(s.tick(), null, 'short pause does not end it');
+  c.t = 181_000; const done = s.tick();
+  assert.ok(done);
+  assert.equal(ended.length, 1);
+  assert.equal(done.seconds, 121);
+  assert.equal(done.distance, 120);
+  assert.equal(done.energy, 6);
+  assert.equal(done.maxSpeed, 3.6);
+  assert.equal(s.current, null);
+});
+
+test('counter resets mid-walk are accumulated, not lost', () => {
+  const c = clock();
+  const s = new SessionTracker({ now: c.now });
+  const seq = [0, 50, 100, 0, 30]; // treadmill distance resets to 0 after 100
+  seq.forEach((d, i) => { c.t = i * 10_000; s.update({ speed: 3, distance: d }); });
+  assert.equal(s.summary().distance, 130);
+});
+
+test('distance is integrated from speed when the device sends none', () => {
+  const c = clock();
+  const s = new SessionTracker({ now: c.now });
+  for (let i = 0; i <= 100; i++) { c.t = i * 1000; s.update({ speed: 3.6 }); } // 1 m/s
+  assert.equal(s.summary().distance, 100);
+  assert.equal(s.summary().energy, null);
+});
+
+test('very short sessions are discarded', () => {
+  const c = clock(); const ended = [];
+  const s = new SessionTracker({ now: c.now, grace: 1000, onEnd: (x) => ended.push(x) });
+  c.t = 0; s.update({ speed: 2 });
+  c.t = 5000; s.update({ speed: 0 });
+  c.t = 7000; assert.equal(s.tick(), null);
+  assert.equal(ended.length, 0);
+});
+
+test('CSV export and totals', () => {
+  const day = new Date(2026, 11, 5, 8, 30).getTime();
+  const rows = [
+    { start: day, seconds: 1800, distance: 2500, energy: 120, avgSpeed: 5, maxSpeed: 5.5 },
+    { start: day - 86_400_000, seconds: 600, distance: 800, energy: null, avgSpeed: 4.8, maxSpeed: 5 },
+  ];
+  assert.equal(toCSV(rows),
+    'start,duration_s,distance_m,kcal,avg_kmh,max_kmh\n' +
+    '2026-12-04 08:30,600,800,,4.8,5\n' +
+    '2026-12-05 08:30,1800,2500,120,5,5.5\n');
+  assert.deepEqual(totals(rows, day - 1000), { seconds: 1800, distance: 2500, energy: 120, count: 1 });
+});

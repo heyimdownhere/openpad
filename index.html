@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#000000">
+<title>OpenPad</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+<!-- Connect -->
+<section id="v-connect" class="view connect">
+  <div class="brand"><img src="icon.svg" alt="" width="72" height="72"><h1>OpenPad</h1></div>
+  <button id="b-connect" class="btn primary huge">Connect treadmill</button>
+  <p id="connect-hint" class="hint">Close KS Fit first: the treadmill accepts one connection at a time.</p>
+  <p id="no-bt" class="hint warn" hidden>Bluetooth isn't available here. Open this page in <b>Chrome on Android</b>, over HTTPS or localhost.</p>
+  <nav class="foot"><button class="link" data-go="history">History</button><button class="link" data-go="settings">Settings</button></nav>
+</section>
+
+<!-- Walk -->
+<section id="v-walk" class="view walk" hidden>
+  <header class="bar">
+    <span class="conn"><i id="dot" class="dot"></i><span id="conn-text">Connected</span></span>
+    <span class="spacer"></span>
+    <button class="icon" data-go="history" aria-label="History">☰</button>
+    <button class="icon" data-go="settings" aria-label="Settings">⚙</button>
+  </header>
+
+  <div class="main">
+    <div class="left">
+      <div class="hero">
+        <div class="speed" id="speed">0.0</div>
+        <div class="unit">km/h · <span id="state">Stopped</span></div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><span>Distance</span><b><span id="dist">0.00</span> km</b></div>
+        <div class="tile"><span>Time</span><b id="time">0:00</b></div>
+        <div class="tile" id="kcal-box"><span>Calories</span><b id="kcal">0</b></div>
+      </div>
+    </div>
+    <div class="rail">
+      <button id="b-up" class="btn step" aria-label="Faster">+</button>
+      <div id="slider" class="slider" role="slider" tabindex="0" aria-label="Speed" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0">
+        <div id="fill" class="fill"></div>
+        <div id="thumb" class="thumb"></div>
+        <span id="s-max" class="lim top">6.0</span>
+        <span id="s-target" class="lim bottom">–</span>
+      </div>
+      <button id="b-down" class="btn step" aria-label="Slower">−</button>
+    </div>
+  </div>
+
+  <div class="presets" id="presets">
+    <button class="btn preset" data-i="0"></button>
+    <button class="btn preset" data-i="1"></button>
+    <button class="btn preset" data-i="2"></button>
+  </div>
+
+  <button id="b-main" class="btn go huge">START</button>
+</section>
+
+<!-- History -->
+<section id="v-history" class="view page" hidden>
+  <header class="bar"><button class="icon" data-back aria-label="Back">←</button><h2>History</h2></header>
+  <div class="totals">
+    <div><span>Today</span><b id="t-day">–</b></div>
+    <div><span>This week</span><b id="t-week">–</b></div>
+  </div>
+  <ul id="list" class="list"></ul>
+  <p id="empty" class="hint">No walks yet.</p>
+  <button id="b-csv" class="btn">Export CSV</button>
+</section>
+
+<!-- Settings -->
+<section id="v-settings" class="view page" hidden>
+  <header class="bar"><button class="icon" data-back aria-label="Back">←</button><h2>Settings</h2></header>
+  <h3>Troubleshooting log</h3>
+  <p class="hint">Stored only on this phone. It holds connection events and raw treadmill bytes, never personal details. Nothing is sent anywhere unless you share it yourself.</p>
+  <div class="row">
+    <button id="b-log-copy" class="btn">Copy</button>
+    <button id="b-log-dl" class="btn">Download</button>
+    <button id="b-log-clear" class="btn">Clear</button>
+  </div>
+  <pre id="log-view" class="log"></pre>
+  <h3>Theme</h3>
+  <div class="row" id="theme-row">
+    <button class="btn" data-theme="auto">Auto</button>
+    <button class="btn" data-theme="oled">OLED</button>
+    <button class="btn" data-theme="navy">Navy</button>
+  </div>
+  <h3>Treadmill</h3>
+  <p id="dev-info" class="hint">Not connected.</p>
+  <button id="b-disconnect" class="btn">Disconnect</button>
+  <p class="hint small">OpenPad <span id="ver"></span>. No accounts, no analytics, no network access.</p>
+</section>
+
+<div id="banner" class="banner" hidden>
+  <b>Connection lost</b>
+  <p>The belt may still be moving. Use the remote or the treadmill's button to stop it.</p>
+  <p class="small">Reconnecting…</p>
+  <button id="b-banner" class="btn">Dismiss</button>
+</div>
+<dialog id="sheet" class="sheet">
+  <form method="dialog">
+    <h2>Edit preset <span id="e-num"></span></h2>
+    <p class="hint">Long-press any preset to change it. Saved on this phone only.</p>
+    <div class="editor">
+      <button type="button" id="e-down" class="btn step" aria-label="Lower by 0.1">−</button>
+      <div><b id="e-val">0.0</b><span>km/h</span></div>
+      <button type="button" id="e-up" class="btn step" aria-label="Raise by 0.1">+</button>
+    </div>
+    <div class="row">
+      <button type="button" id="e-reset" class="btn">Reset</button>
+      <button value="save" class="btn accent">Save</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" class="toast" hidden></div>
+</body>
+</html>

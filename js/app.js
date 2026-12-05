@@ -1,0 +1,369 @@
+import { Treadmill } from './ftms.js';
+import { clampSpeed } from './parse.js';
+import { createLog } from './log.js';
+import { SessionTracker } from './session.js';
+import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
+
+const VERSION = '0.1.0';
+const $ = (id) => document.getElementById(id);
+const log = createLog();
+log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });
+
+const tm = new Treadmill(log);
+const ui = {
+  view: 'connect',
+  speed: 0,          // last reported belt speed
+  target: null,      // speed the user is asking for
+  touchedAt: 0,      // last time the user changed target (don't overwrite it from data)
+  startedAt: 0,      // last START press, to show STOP while the belt spins up
+  reading: {},       // latest merged treadmill data
+  lastSummary: null,
+};
+
+// ---------- helpers ----------
+const buzz = () => navigator.vibrate?.(12);
+let toastTimer;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2500);
+}
+const fmtTime = (s) => {
+  s = Math.max(0, Math.round(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+};
+const fmtKm = (m) => ((m || 0) / 1000).toFixed(2);
+const fmtSpeed = (v) => (v ?? 0).toFixed(1);
+const running = () => ui.speed > 0 || Date.now() - ui.startedAt < 6000;
+
+// ---------- navigation ----------
+let prevView = 'connect';
+function show(view) {
+  if (view !== ui.view && (view === 'history' || view === 'settings')) prevView = ui.view === 'history' || ui.view === 'settings' ? prevView : ui.view;
+  ui.view = view;
+  for (const v of ['connect', 'walk', 'history', 'settings']) $('v-' + v).hidden = v !== view;
+  if (view === 'history') renderHistory();
+  if (view === 'settings') renderSettings();
+}
+document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
+document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => show(tm.state === 'connected' ? 'walk' : prevView)));
+
+// ---------- session tracking ----------
+const tracker = new SessionTracker({
+  onEnd: async (s) => {
+    ui.lastSummary = s;
+    log.add('session.saved');
+    releaseWake();
+    try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
+  },
+});
+setInterval(() => { tracker.tick(); render(); }, 5000);
+
+// ---------- wake lock ----------
+let wake = null;
+async function holdWake() {
+  if (wake || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => (wake = null)); } catch { /* denied */ }
+}
+function releaseWake() { wake?.release(); wake = null; }
+document.addEventListener('visibilitychange', () => { if (tracker.current) holdWake(); });
+
+// ---------- render ----------
+function render() {
+  const sum = tracker.summary() || ui.lastSummary;
+  const r = ui.reading;
+  $('speed').textContent = fmtSpeed(ui.speed);
+  $('dist').textContent = fmtKm(sum?.distance);
+  $('time').textContent = fmtTime(sum?.seconds);
+  const kcal = sum?.energy ?? null;
+  $('kcal-box').hidden = kcal == null && r.energy == null;
+  $('kcal').textContent = kcal ?? 0;
+  const isRunning = running();
+  const main = $('b-main');
+  main.textContent = isRunning ? 'STOP' : 'START';
+  main.className = 'btn huge ' + (isRunning ? 'stop' : 'go');
+  $('state').textContent = ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.current ? 'Paused' : 'Stopped';
+
+  const connected = tm.state === 'connected';
+  $('dot').className = 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : '');
+  $('conn-text').textContent = connected ? (tm.device?.name || 'Connected') : tm.state === 'connecting' ? 'Connecting…' : 'Disconnected';
+  const canAdjust = connected && isRunning;
+  for (const id of ['b-up', 'b-down']) $(id).disabled = !canAdjust;
+  main.disabled = !connected && !isRunning;
+  renderSlider(canAdjust);
+  renderPresets(connected);
+}
+
+// ---------- speed slider (vertical, right-thumb rail) ----------
+const range = () => tm.range || { min: 0.5, max: 6, step: 0.1 };
+function renderSlider(enabled) {
+  const { min, max } = range();
+  const v = ui.target ?? ui.speed;
+  const f = v > 0 ? Math.min(1, Math.max(0, (v - min) / (max - min))) : 0;
+  const pct = (f * 100).toFixed(1) + '%';
+  $('fill').style.height = v > 0 ? pct : '0';
+  $('thumb').style.bottom = pct;
+  $('s-max').textContent = fmtSpeed(max);
+  $('s-target').textContent = v > 0 ? fmtSpeed(v) : fmtSpeed(min);
+  const s = $('slider');
+  s.classList.toggle('idle', !(v > 0));
+  s.setAttribute('aria-valuemin', min);
+  s.setAttribute('aria-valuemax', max);
+  s.setAttribute('aria-valuenow', v || 0);
+  s.setAttribute('aria-disabled', String(!enabled));
+}
+
+let speedTimer;
+function setTarget(kmh, { now = false } = {}) {
+  ui.target = clampSpeed(kmh, tm.range);
+  ui.touchedAt = Date.now();
+  render();
+  clearTimeout(speedTimer);
+  const send = () => tm.setSpeed(ui.target).catch((e) => toast('Speed: ' + e.message));
+  now ? send() : (speedTimer = setTimeout(send, 250));
+}
+
+{
+  const s = $('slider');
+  let dragging = false;
+  const fromPointer = (e) => {
+    const r = s.getBoundingClientRect();
+    const f = 1 - (e.clientY - r.top) / r.height;
+    const { min, max } = range();
+    setTarget(min + Math.min(1, Math.max(0, f)) * (max - min));
+  };
+  s.addEventListener('pointerdown', (e) => {
+    if (s.getAttribute('aria-disabled') === 'true') return;
+    dragging = true; s.setPointerCapture(e.pointerId); buzz(); fromPointer(e);
+  });
+  s.addEventListener('pointermove', (e) => dragging && fromPointer(e));
+  s.addEventListener('pointerup', () => (dragging = false));
+  s.addEventListener('pointercancel', () => (dragging = false));
+  s.addEventListener('keydown', (e) => {
+    if (s.getAttribute('aria-disabled') === 'true') return;
+    const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (d) { e.preventDefault(); setTarget((ui.target ?? ui.speed) + d * range().step); }
+  });
+}
+
+// ---------- presets: tap to go, long-press to edit ----------
+const PRESET_KEY = 'openpad.presets';
+const DEFAULT_PRESETS = [1.5, 2.5, 3.7];
+let presets = (() => {
+  try {
+    const p = JSON.parse(localStorage.getItem(PRESET_KEY));
+    if (Array.isArray(p) && p.length === 3 && p.every((x) => typeof x === 'number' && x > 0 && x < 20)) return p;
+  } catch { /* fall through */ }
+  return DEFAULT_PRESETS.slice();
+})();
+const savePresets = () => localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
+
+function renderPresets(connected) {
+  document.querySelectorAll('.preset').forEach((b) => {
+    const v = presets[+b.dataset.i];
+    b.textContent = fmtSpeed(v);
+    b.setAttribute('aria-label', `Walk at ${fmtSpeed(v)} km/h (hold to edit)`);
+    b.classList.toggle('on', running() && ui.target != null && Math.abs(ui.target - v) < 0.05);
+    b.disabled = !connected;
+  });
+}
+
+async function goPreset(v) {
+  buzz();
+  if (running()) return setTarget(v, { now: true });
+  ui.startedAt = Date.now();
+  ui.target = clampSpeed(v, tm.range); ui.touchedAt = Date.now();
+  render();
+  try { await tm.start(); await tm.setSpeed(ui.target); } catch (e) {
+    ui.startedAt = 0; render(); toast('Start: ' + e.message);
+  }
+}
+
+document.querySelectorAll('.preset').forEach((b) => {
+  let timer = null, long = false;
+  b.addEventListener('pointerdown', () => {
+    long = false;
+    timer = setTimeout(() => { long = true; navigator.vibrate?.(30); openEditor(+b.dataset.i); }, 550);
+  });
+  const cancel = () => clearTimeout(timer);
+  b.addEventListener('pointerup', cancel);
+  b.addEventListener('pointerleave', cancel);
+  b.addEventListener('pointercancel', cancel);
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+  b.addEventListener('click', () => { if (!long) goPreset(presets[+b.dataset.i]); });
+});
+
+let editIndex = 0, editValue = 0;
+function openEditor(i) {
+  editIndex = i; editValue = presets[i];
+  $('e-num').textContent = i + 1;
+  $('e-val').textContent = fmtSpeed(editValue);
+  $('sheet').showModal();
+}
+const nudgeEdit = (d) => {
+  buzz();
+  editValue = clampSpeed(editValue + d * range().step, tm.range);
+  $('e-val').textContent = fmtSpeed(editValue);
+};
+$('e-up').addEventListener('click', () => nudgeEdit(+1));
+$('e-down').addEventListener('click', () => nudgeEdit(-1));
+$('e-reset').addEventListener('click', () => { editValue = DEFAULT_PRESETS[editIndex]; $('e-val').textContent = fmtSpeed(editValue); });
+$('sheet').addEventListener('close', () => {
+  if ($('sheet').returnValue !== 'save') return;
+  presets[editIndex] = editValue; savePresets();
+  log.add('preset.saved', { slot: editIndex + 1 });
+  render();
+});
+$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); }); // tap backdrop
+
+// ---------- theme ----------
+const THEME_KEY = 'openpad.theme';
+function applyTheme(t) {
+  if (t === 'oled' || t === 'navy') document.documentElement.dataset.theme = t;
+  else { delete document.documentElement.dataset.theme; t = 'auto'; }
+  document.querySelectorAll('#theme-row [data-theme]').forEach((b) => b.classList.toggle('sel', b.dataset.theme === t));
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  document.querySelector('meta[name="theme-color"]').content = bg || '#000000';
+}
+document.querySelectorAll('#theme-row [data-theme]').forEach((b) => b.addEventListener('click', () => {
+  localStorage.setItem(THEME_KEY, b.dataset.theme); applyTheme(b.dataset.theme);
+}));
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(localStorage.getItem(THEME_KEY)));
+applyTheme(localStorage.getItem(THEME_KEY));
+
+// ---------- treadmill events ----------
+tm.addEventListener('state', ({ detail: { state } }) => {
+  if (state === 'connected') {
+    $('banner').hidden = true;
+    if (ui.view === 'connect') show('walk');
+  } else if (state === 'disconnected') {
+    if (ui.speed > 0 && tm.wanted) $('banner').hidden = false;
+    if (!tm.wanted && ui.view === 'walk') show('connect');
+  }
+  render();
+});
+
+tm.addEventListener('data', ({ detail: d }) => {
+  Object.assign(ui.reading, d);
+  if (d.speed != null) {
+    ui.speed = d.speed;
+    if (Date.now() - ui.touchedAt > 2000) ui.target = d.speed > 0 ? d.speed : ui.target;
+  }
+  const before = tracker.current;
+  tracker.update(ui.reading);
+  if (!before && tracker.current) { ui.lastSummary = null; holdWake(); }
+  render();
+});
+
+tm.addEventListener('status', ({ detail: ev }) => {
+  if (ev.type === 'stopped' || ev.type === 'paused') ui.startedAt = 0;
+  if (ev.type === 'started') ui.startedAt = Date.now();
+  if (ev.type === 'targetSpeed' && Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
+  render();
+});
+
+// ---------- controls ----------
+$('b-connect').addEventListener('click', async () => {
+  buzz();
+  try { await tm.pick(); } catch (e) {
+    if (e.name !== 'NotFoundError') toast(e.message.length < 80 ? e.message : "Couldn't connect");
+  }
+});
+
+$('b-main').addEventListener('click', async () => {
+  buzz();
+  if (running()) {
+    ui.startedAt = 0; ui.touchedAt = 0;
+    render();
+    tm.stop().catch((e) => toast('Stop: ' + e.message));
+    return;
+  }
+  ui.startedAt = Date.now();
+  render();
+  try {
+    await tm.start();
+    if (tm.range) { ui.target = tm.range.min; await tm.setSpeed(tm.range.min); }
+  } catch (e) {
+    ui.startedAt = 0; render();
+    toast(e.message === 'not supported' ? "Treadmill didn't accept START. Use its button, then control speed here." : 'Start: ' + e.message);
+  }
+});
+
+function nudge(dir) {
+  buzz();
+  setTarget((ui.target ?? (ui.speed || range().min)) + dir * range().step);
+}
+$('b-up').addEventListener('click', () => nudge(+1));
+$('b-down').addEventListener('click', () => nudge(-1));
+$('b-banner').addEventListener('click', () => ($('banner').hidden = true));
+
+// ---------- history ----------
+async function renderHistory() {
+  let sessions = [];
+  try { sessions = await store.all(); } catch (e) { log.add('store.error', { msg: e.message }); }
+  const fmt = (t) => (t.count ? `${fmtKm(t.distance)} km · ${fmtTime(t.seconds)}` : '–');
+  $('t-day').textContent = fmt(totals(sessions, startOfDay(Date.now())));
+  $('t-week').textContent = fmt(totals(sessions, startOfWeek(Date.now())));
+  $('empty').hidden = sessions.length > 0;
+  $('b-csv').disabled = !sessions.length;
+  const list = $('list');
+  list.replaceChildren(...sessions.map((s) => {
+    const li = document.createElement('li');
+    const when = document.createElement('div');
+    when.className = 'when';
+    when.textContent = new Date(s.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const sub = document.createElement('small');
+    sub.textContent = `${fmtKm(s.distance)} km · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed)} km/h avg${s.energy != null ? ` · ${s.energy} kcal` : ''}`;
+    when.append(sub);
+    const del = document.createElement('button');
+    del.className = 'del'; del.textContent = '✕'; del.setAttribute('aria-label', 'Delete walk');
+    del.addEventListener('click', async () => {
+      if (!confirm('Delete this walk?')) return;
+      await store.remove(s.start); renderHistory();
+    });
+    li.append(when, del);
+    return li;
+  }));
+}
+
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('b-csv').addEventListener('click', async () => download(`openpad-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(await store.all()), 'text/csv'));
+
+// ---------- settings ----------
+function renderSettings() {
+  $('ver').textContent = VERSION;
+  $('log-view').textContent = log.text() || '(empty)';
+  const r = tm.range;
+  $('dev-info').textContent = tm.state === 'connected'
+    ? `${tm.device?.name || 'Treadmill'}${r ? ` · ${fmtSpeed(r.min)}–${fmtSpeed(r.max)} km/h, step ${r.step}` : ''}`
+    : 'Not connected.';
+  $('b-disconnect').disabled = tm.state === 'disconnected' && !tm.wanted;
+}
+$('b-log-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(log.text()); toast('Log copied'); } catch { toast("Couldn't copy"); }
+});
+$('b-log-dl').addEventListener('click', () => download('openpad-log.txt', log.text(), 'text/plain'));
+$('b-log-clear').addEventListener('click', () => { log.clear(); renderSettings(); });
+$('b-disconnect').addEventListener('click', () => {
+  if (running() && !confirm('The belt is moving. Disconnect anyway?')) return;
+  tm.disconnect(); renderSettings();
+});
+addEventListener('pagehide', () => log.flush());
+
+// ---------- boot ----------
+if (!Treadmill.supported) {
+  $('b-connect').disabled = true;
+  $('connect-hint').hidden = true;
+  $('no-bt').hidden = false;
+  log.add('app.nobluetooth');
+} else {
+  tm.restore().catch(() => {});
+}
+render();

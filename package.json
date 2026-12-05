@@ -1,0 +1,11 @@
+{
+  "name": "openpad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Private, tracker-free WalkingPad controller (no dependencies)",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "./dev.sh"
+  }
+}

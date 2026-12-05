@@ -35,6 +35,8 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] Speed − / + using the device's step size, clamped to its reported range
 - [ ] Wait for each command's response, then show success or the error reason (not supported / invalid / not permitted)
 - [ ] Keep the UI in sync with the physical remote via `0x2ADA` events
+- [ ] Vertical speed slider on the right edge (thumb side), with + / − at its ends
+- [ ] 3 preset speed buttons (default 1.5 / 2.5 / 3.7): tap = start or switch to that speed, long-press = edit; saved on the phone only
 
 ## 3. Live stats
 - [ ] Parse Treadmill Data using every flag field (`js/parse.js`, no BLE dependencies)
@@ -69,7 +71,7 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] No user profile: calories come from the treadmill, so there's no weight, age or height to store
 - [ ] Phone-first layout with large touch targets, readable while walking
 - [ ] Main screen: big live speed, START/STOP, − / +, distance/time/calories. History and settings one tap away
-- [ ] Dark theme by default (follows the system), high contrast, works in landscape and portrait
+- [ ] Themes: OLED black (dark mode) and navy & amber (non-dark mode); Auto follows the system, with a manual override in Settings
 - [ ] Haptic tap feedback on controls (Vibration API)
 - [ ] `manifest.json` + icon so it can be added to the home screen and opened full screen
 - [ ] Dev loop documented: local server + `adb reverse tcp:8000 tcp:8000` → `http://localhost:8000` on the phone
