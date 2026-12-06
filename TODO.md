@@ -82,6 +82,12 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] Unit tests for command encoding (speed → bytes, clamping)
 - [ ] Manual test checklist: connect, start, speed up/down, remote stop, disconnect mid-walk, reconnect
 
+## Research: device health (see docs/private-channel.md)
+- [x] Listen-only logging of KingSmith's private channel + device info (Settings → Developer)
+- [ ] Run a listen session on the C2S and record what arrives
+- [ ] Recover the private packet format from KS Fit's Flutter code
+- [ ] If voltage / current / error codes / total run time are readable without writes, show them in Settings
+
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
 - Offline caching (service worker)

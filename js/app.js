@@ -11,6 +11,7 @@ const log = createLog();
 log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });
 
 const tm = new Treadmill(log);
+tm.listenPrivate = localStorage.getItem('openpad.listenPrivate') === '1';
 const ui = {
   view: 'connect',
   speed: 0,          // last reported belt speed
@@ -381,6 +382,8 @@ $('b-csv').addEventListener('click', async () => download(`openpad-${new Date().
 // ---------- settings ----------
 function renderSettings() {
   $('ver').textContent = VERSION;
+  $('b-listen').textContent = tm.listenPrivate ? 'Listening to private channel: ON' : 'Listen to private channel: OFF';
+  $('b-listen').classList.toggle('sel', tm.listenPrivate);
   $('log-view').textContent = log.text() || '(empty)';
   const r = tm.range;
   $('dev-info').textContent = tm.state === 'connected'
@@ -393,6 +396,13 @@ $('b-log-copy').addEventListener('click', async () => {
 });
 $('b-log-dl').addEventListener('click', () => download('openpad-log.txt', log.text(), 'text/plain'));
 $('b-log-clear').addEventListener('click', () => { log.clear(); renderSettings(); });
+$('b-listen').addEventListener('click', () => {
+  tm.listenPrivate = !tm.listenPrivate;
+  localStorage.setItem('openpad.listenPrivate', tm.listenPrivate ? '1' : '0');
+  log.add('ks.listen', { on: tm.listenPrivate });
+  renderSettings();
+  toast(tm.listenPrivate ? 'On: reconnect to start listening' : 'Off');
+});
 $('b-disconnect').addEventListener('click', () => {
   if (running() && !confirm('The belt is moving. Disconnect anyway?')) return;
   tm.disconnect(); renderSettings();

@@ -3,6 +3,16 @@
 import { UUID, OP, cmd, toHex, parseTreadmillData, parseSpeedRange, parseControlResponse, parseStatus } from './parse.js';
 
 const CMD_TIMEOUT = 3000;
+
+// KingSmith's private GATT service (seen on the C2S). Listen-only debug use:
+// OpenPad never writes to it. See docs/private-channel.md.
+export const KS = {
+  service: 'eed6d5cc-c3b2-4d7b-8c6b-7acbf7965bb6',
+  channel: '2fb6a5aa-1219-4129-bc97-dd4df70613cd', // write-without-response + notify
+  infoService: 'e73e0001-ef1b-4e74-8291-2e4f3164f3b5',
+  info: 'e73e0002-ef1b-4e74-8291-2e4f3164f3b5', // read-only
+};
+const DEVICE_INFO = { service: 0x180a, model: 0x2a24, firmware: 0x2a26, hardware: 0x2a27, software: 0x2a28 };
 const BACKOFF = [1000, 2000, 4000, 8000, 15000];
 const ACTIONS = { [OP.requestControl]: 'control', [OP.setSpeed]: 'speed', [OP.start]: 'start', [OP.stopPause]: 'stop', [OP.reset]: 'reset' };
 
@@ -35,7 +45,7 @@ export class Treadmill extends EventTarget {
   async pick() {
     const device = await navigator.bluetooth.requestDevice({
       filters: [{ services: [UUID.service] }, { namePrefix: 'KS-' }],
-      optionalServices: [UUID.service],
+      optionalServices: [UUID.service, KS.service, KS.infoService, DEVICE_INFO.service],
     });
     this.use(device);
     return this.connect();
@@ -87,6 +97,7 @@ export class Treadmill extends EventTarget {
 
       this.attempt = 0;
       this.setState('connected');
+      if (this.listenPrivate) this.startPrivateListen(server).catch((e) => this.log.add('ks.error', { msg: e.message }));
       await this.command(cmd.requestControl()).catch(() => {});
     } catch (err) {
       this.log.add('ble.error', { during: 'connect', msg: err.message || String(err) });
@@ -96,6 +107,40 @@ export class Treadmill extends EventTarget {
       else this.onDisconnect();
       throw err;
     }
+  }
+
+  /**
+   * Debug: passively record what the treadmill sends on KingSmith's private
+   * channel, plus device info. Reads and subscribes only, never writes.
+   */
+  async startPrivateListen(server) {
+    const dec = new TextDecoder();
+    const info = await server.getPrimaryService(DEVICE_INFO.service).catch(() => null);
+    for (const [name, uuid] of Object.entries(DEVICE_INFO)) {
+      if (name === 'service' || !info) continue;
+      const c = await info.getCharacteristic(uuid).catch(() => null);
+      const v = c && await c.readValue().catch(() => null);
+      if (v) this.log.add('dev.info', { field: name, text: dec.decode(v).replace(/[^ -~]/g, '') });
+    }
+    const ksInfo = await server.getPrimaryService(KS.infoService).catch(() => null);
+    const ki = ksInfo && await ksInfo.getCharacteristic(KS.info).catch(() => null);
+    const kv = ki && await ki.readValue().catch(() => null);
+    if (kv) this.log.add('ks.info', { hex: toHex(kv) });
+
+    const svc = await server.getPrimaryService(KS.service).catch(() => null);
+    const ch = svc && await svc.getCharacteristic(KS.channel).catch(() => null);
+    if (!ch) { this.log.add('ks.unavailable', { why: 'service not exposed or permission missing; reconnect via Connect' }); return; }
+    let last = '', repeats = 0;
+    ch.addEventListener('characteristicvaluechanged', (e) => {
+      const hex = toHex(e.target.value);
+      // Collapse identical consecutive packets so the 500-entry log isn't flooded.
+      if (hex === last) { if (++repeats % 20) return; this.log.add('ks.rx.repeat', { count: repeats }); return; }
+      last = hex; repeats = 0;
+      this.log.add('ks.rx', { hex, len: e.target.value.byteLength });
+      this.emit('private', { hex });
+    });
+    await ch.startNotifications();
+    this.log.add('ks.listening');
   }
 
   disconnect() {
