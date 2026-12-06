@@ -1,0 +1,70 @@
+package app.openpad
+
+import app.openpad.session.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class SessionTest {
+    private var t = 0L
+    private val clock = { t }
+
+    @Test fun `session starts on movement and ends after the grace period`() {
+        val ended = mutableListOf<Session>()
+        val s = SessionTracker(clock, 60_000) { ended += it }
+        assertNull("no session while stopped", s.update(Reading(speed = 0.0, distance = 0)))
+        for (i in 0..120) { t = i * 1000L; s.update(Reading(speed = 3.6, distance = i, energy = i / 20)) }
+        t = 121_000; s.update(Reading(speed = 0.0, distance = 120))
+        t = 150_000; assertNull("short pause does not end it", s.tick())
+        t = 181_000; val done = s.tick()!!
+        assertEquals(1, ended.size)
+        assertEquals(121, done.seconds); assertEquals(120, done.distance); assertEquals(6, done.energy)
+        assertEquals(3.6, done.maxSpeed, 0.0)
+        assertFalse(s.active)
+    }
+
+    @Test fun `counter resets mid-walk are accumulated, not lost`() {
+        val s = SessionTracker(clock)
+        listOf(0, 50, 100, 0, 30).forEachIndexed { i, d -> t = i * 10_000L; s.update(Reading(speed = 3.0, distance = d)) }
+        assertEquals(130, s.summary()!!.distance)
+    }
+
+    @Test fun `distance is integrated from speed when the device sends none`() {
+        val s = SessionTracker(clock)
+        for (i in 0..100) { t = i * 1000L; s.update(Reading(speed = 3.6)) } // 1 m/s
+        assertEquals(100, s.summary()!!.distance)
+        assertNull(s.summary()!!.energy)
+    }
+
+    @Test fun `very short sessions are discarded`() {
+        val ended = mutableListOf<Session>()
+        val s = SessionTracker(clock, 1000) { ended += it }
+        t = 0; s.update(Reading(speed = 2.0))
+        t = 5000; s.update(Reading(speed = 0.0))
+        t = 7000; assertNull(s.tick())
+        assertTrue(ended.isEmpty())
+    }
+
+    @Test fun `CSV export and totals`() {
+        val zone = ZoneId.of("America/Chicago")
+        val day = LocalDateTime.of(2026, 12, 5, 8, 30).atZone(zone).toInstant().toEpochMilli()
+        val rows = listOf(
+            Session(day, 1800, 2500, 120, null, 5.0, 5.5),
+            Session(day - 86_400_000, 600, 800, null, null, 4.8, 5.0),
+        )
+        assertEquals(
+            "start,duration_s,distance_m,distance_mi,steps,kcal,avg_kmh,max_kmh,avg_mph\n" +
+                "2026-12-04 08:30,600,800,0.50,,,4.8,5,2.98\n" +
+                "2026-12-05 08:30,1800,2500,1.55,,120,5,5.5,3.11\n",
+            toCsv(rows, zone))
+        assertEquals(Totals(1800, 2500, 120, 0, 1), totals(rows, day - 1000))
+    }
+
+    @Test fun `week starts on Monday`() {
+        val zone = ZoneId.of("America/Chicago")
+        val sat = LocalDateTime.of(2026, 12, 5, 15, 0).atZone(zone).toInstant().toEpochMilli()
+        val mon = LocalDateTime.of(2026, 11, 30, 0, 0).atZone(zone).toInstant().toEpochMilli()
+        assertEquals(mon, startOfWeek(sat, zone))
+    }
+}

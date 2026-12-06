@@ -1,0 +1,116 @@
+# OpenPad for Android (native)
+
+The everyday OpenPad app. It does everything the web app does and adds what a
+browser can't: it keeps working with the screen off, puts STOP on the lock
+screen, reconnects reliably and doesn't need a computer to load from.
+
+The web app in `web/` stays as a quick testing tool (edit, refresh, done).
+
+## Why native
+
+| | Web app (Chrome) | Native app |
+|---|---|---|
+| Screen off / phone locked | Bluetooth drops, walk pauses | Keeps running (foreground service) |
+| STOP without unlocking | No | Notification: **− · STOP · +** |
+| Loads from | This PC over adb, or a host | The phone |
+| Reconnect | Per-page permission, re-pick after changes | Remembers the treadmill, reconnects on launch |
+| Connection lost mid-walk | In-page banner | Full-screen alarm + high-priority notification + vibration |
+| Network access | Blocked by CSP | **No INTERNET permission at all** |
+| Size | ~60 KB | ~2.1 MB APK (release, R8) |
+
+## Principles, applied
+
+1. **Easy to use.** Same layout as the chosen mockup (18): big speed, tiles, a
+   right-hand speed rail, 3 presets (1.5 / 2.5 / 3.7 mph), giant START/STOP.
+   Opening the app reconnects to the last treadmill; START is one tap away.
+2. **Small and quick.** Kotlin + Jetpack Compose. The only libraries are
+   AndroidX and kotlinx-coroutines (Google/JetBrains, no third parties).
+   Storage is the platform's own SQLite and SharedPreferences. Release builds
+   are minified with R8.
+3. **Private.**
+   - No `INTERNET` permission, so the OS blocks every network call.
+   - `allowBackup=false` and data-extraction rules exclude everything, so
+     nothing goes to Google Drive backup or device transfer.
+   - Bluetooth scanning uses `neverForLocation`, so there's no location permission.
+   - `dependenciesInfo` is disabled, so there's no Google-readable dependency
+     blob in the APK.
+   - The troubleshooting log uses the same scrubbing as the web app: no
+     addresses, emails or long numbers, and relative timestamps.
+   - Files leave the phone only through **Save…** (you pick where), or the
+     clipboard.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| Nearby devices (`BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`) | Find and talk to the treadmill |
+| Notifications | Show speed and − / STOP / + while walking; safety alerts |
+| Foreground service (connected device) | Stay connected with the screen off |
+| Vibrate | Alarm buzz when the connection drops or STOP is refused |
+
+## Architecture
+
+```
+android/app/src/main/java/app/openpad/
+├── ftms/Ftms.kt          Pure protocol: parse Treadmill Data / status / responses,
+│                         encode commands, Supplement read frames (port of parse.js)
+├── ftms/Units.kt         mph/km/h conversion and 0.1-step logic (port of units.js)
+├── ble/ControlPoint.kt   Command queue + response matching + multi-method STOP
+│                         (pure, unit-tested; port of command()/stop() in ftms.js)
+├── ble/GattQueue.kt      One GATT operation at a time (Android requirement)
+├── ble/Treadmill.kt      Connect, discover, subscribe, auto-reconnect with backoff
+├── ble/Scanner.kt        Finds FTMS / "KS-" devices
+├── session/              SessionTracker (port of session.js), totals, CSV
+├── data/Store.kt         SQLite history + preferences
+├── log/AppLog.kt         Scrubbed ring-buffer log (port of log.js)
+├── service/WalkService   Foreground service + notification controls + alerts
+├── Controller.kt         App state and actions (port of app.js)
+├── MainActivity.kt       Permissions, navigation, alarm overlay, file export
+└── ui/                   Compose screens: Walk, Connect, History, Settings
+```
+
+The protocol logic is a line-by-line port of the web code that was verified on
+the C2S, and the unit tests are ported too (37 JVM tests, including the real C2S
+byte captures and the STOP fallback cases).
+
+### STOP, again
+
+Same rules as the web app, enforced in `ControlPoint.stop()`:
+pause `08 02` (what the C2S accepts) → stop `08 01` → control + pause →
+control + stop → bare `08`. STOP is *urgent*: it cancels the in-flight command
+and anything queued, and speed changes are refused for 5 s afterwards. If all
+methods fail, you get the full-screen alarm and an alert notification.
+
+The notification's STOP runs the same code, and works from the lock screen
+without unlocking.
+
+## Build and install
+
+Requirements (already set up on this PC): JDK 21 in `~/tools/jdk`, Android SDK
+in `~/Android/Sdk`.
+
+```bash
+cd android
+./install.sh          # release build → install → launch (phone on adb)
+./install.sh debug    # debug build
+./install.sh test     # unit tests only
+```
+
+The phone needs USB debugging or **Wireless debugging** on (Developer options),
+connected with `adb pair` / `adb connect`. Release builds are signed with the
+local debug key. That's fine for a personal sideloaded app, but keep the same PC
+(or copy `~/.android/debug.keystore`) to install updates over the top.
+
+## First run
+
+1. Open OpenPad → **Find treadmill** → allow *Nearby devices* and
+   *Notifications*.
+2. Close KS Fit first; the treadmill accepts one connection at a time.
+3. Tap **KS-AP-C2S**. Next time, the app reconnects on launch.
+
+## Not yet (ideas)
+
+- Health Connect export (opt-in; stays on the phone, but shares with other apps).
+- Quick Settings tile / home-screen widget for STOP.
+- Volume keys as − / + while the app is open.
+- Interval programmes and step goals.

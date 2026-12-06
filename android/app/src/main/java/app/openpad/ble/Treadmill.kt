@@ -1,0 +1,311 @@
+// Bluetooth LE connection to an FTMS treadmill (the WalkingPad C2S).
+// Mirrors web/js/ftms.js, plus native-only reliability: GATT op queue,
+// auto-reconnect with backoff, and a lock-screen STOP via the service.
+@file:SuppressLint("MissingPermission") // callers check BLUETOOTH_CONNECT first
+
+package app.openpad.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.content.Context
+import app.openpad.ftms.Cmd
+import app.openpad.ftms.SpeedRange
+import app.openpad.ftms.Status
+import app.openpad.ftms.Supplement
+import app.openpad.ftms.TreadmillData
+import app.openpad.ftms.Uuids
+import app.openpad.ftms.parseSpeedRange
+import app.openpad.ftms.parseStatus
+import app.openpad.ftms.parseTreadmillData
+import app.openpad.ftms.toHex
+import app.openpad.log.AppLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.util.UUID
+
+enum class Conn { DISCONNECTED, CONNECTING, CONNECTED }
+
+private val BACKOFF = longArrayOf(1000, 2000, 4000, 8000, 15000)
+
+class Treadmill(private val context: Context, private val log: AppLog, private val scope: CoroutineScope) {
+    private val _state = MutableStateFlow(Conn.DISCONNECTED)
+    val state: StateFlow<Conn> = _state.asStateFlow()
+    private val _range = MutableStateFlow<SpeedRange?>(null)
+    val range: StateFlow<SpeedRange?> = _range.asStateFlow()
+    private val _data = MutableSharedFlow<TreadmillData>(extraBufferCapacity = 64)
+    val data: SharedFlow<TreadmillData> = _data.asSharedFlow()
+    private val _status = MutableSharedFlow<Status>(extraBufferCapacity = 16)
+    val status: SharedFlow<Status> = _status.asSharedFlow()
+    private val _supplement = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
+
+    /** Debug: subscribe to KingSmith's extra services and log what they send. */
+    @Volatile var listenPrivate = false
+
+    /** True while the user wants to be connected; drives auto-reconnect. */
+    @Volatile var wanted = false
+        private set
+
+    var deviceName: String? = null
+        private set
+
+    private val manager = context.getSystemService(BluetoothManager::class.java)
+    private var device: BluetoothDevice? = null
+    @Volatile private var gatt: BluetoothGatt? = null
+    private var chars = mapOf<UUID, BluetoothGattCharacteristic>()
+    private val gattQueue = GattQueue()
+    private var attempt = 0
+    private var retryJob: Job? = null
+    private var setupJob: Job? = null
+    private var lastDataLog = 0L
+    private var supplementSubscribed = false
+
+    val cp = ControlPoint(log, write = { bytes -> writeChar(Uuids.CONTROL_POINT, bytes) })
+
+    val bluetoothOn get() = manager?.adapter?.isEnabled == true
+
+    fun connect(address: String, name: String?) {
+        val adapter = manager?.adapter ?: return log.add("ble.error", "during" to "connect", "msg" to "no adapter")
+        val dev = runCatching { adapter.getRemoteDevice(address) }.getOrNull()
+            ?: return log.add("ble.error", "during" to "connect", "msg" to "bad address")
+        if (device?.address != dev.address) {
+            device = dev
+            log.add("ble.device", "name" to (name ?: "unknown"))
+        }
+        deviceName = name
+        wanted = true
+        attempt = 0
+        retryJob?.cancel()
+        open()
+    }
+
+    private fun open() {
+        val dev = device ?: return
+        if (gatt != null) return
+        _state.value = Conn.CONNECTING
+        log.add("ble.state", "state" to "connecting")
+        gatt = dev.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    fun disconnect() {
+        wanted = false
+        retryJob?.cancel()
+        val g = gatt
+        if (g != null) g.disconnect() else _state.value = Conn.DISCONNECTED
+        // If the stack never calls back, make sure we still end up closed.
+        scope.launch { delay(1500); if (gatt === g && g != null) closeGatt("timeout") }
+    }
+
+    private fun closeGatt(reason: String) {
+        val g = gatt ?: return
+        gatt = null
+        runCatching { g.close() }
+        chars = emptyMap()
+        supplementSubscribed = false
+        setupJob?.cancel()
+        gattQueue.failAll()
+        cp.failPending("disconnected")
+        if (_state.value != Conn.DISCONNECTED) {
+            _state.value = Conn.DISCONNECTED
+            log.add("ble.state", "state" to "disconnected", "why" to reason)
+        }
+        if (!wanted || device == null) return
+        val delayMs = BACKOFF[minOf(attempt++, BACKOFF.size - 1)]
+        log.add("ble.retry", "inMs" to delayMs, "attempt" to attempt)
+        retryJob?.cancel()
+        retryJob = scope.launch { delay(delayMs); if (wanted) open() }
+    }
+
+    private val callback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) return
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                if (!g.discoverServices()) scope.launch { closeGatt("discover failed") }
+            } else {
+                if (status != BluetoothGatt.GATT_SUCCESS) log.add("ble.error", "during" to "link", "status" to status)
+                scope.launch { closeGatt(if (newState == BluetoothProfile.STATE_DISCONNECTED) "link" else "status $status") }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                log.add("ble.error", "during" to "discover", "status" to status)
+                g.disconnect(); return
+            }
+            setupJob = scope.launch { setup(g) }
+        }
+
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
+            gattQueue.complete(value, status)
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) =
+            gattQueue.complete(null, status)
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) =
+            gattQueue.complete(null, status)
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            when (c.uuid) {
+                Uuids.TREADMILL_DATA -> {
+                    val now = System.currentTimeMillis()
+                    if (now - lastDataLog >= 10_000) { lastDataLog = now; log.add("ftms.data", "hex" to value.toHex()) }
+                    _data.tryEmit(parseTreadmillData(value))
+                }
+                Uuids.CONTROL_POINT -> cp.onResponse(value)
+                Uuids.MACHINE_STATUS -> {
+                    val ev = parseStatus(value)
+                    log.add("ftms.status", "hex" to value.toHex(), "type" to ev.type)
+                    if (ev is Status.ControlLost) scope.launch { runCatching { cp.command(Cmd.requestControl()) } }
+                    _status.tryEmit(ev)
+                }
+                Uuids.KS_NOTIFY -> { privateLog("ks.rx", value); _supplement.tryEmit(value) }
+                Uuids.VENDOR_NOTIFY -> privateLog("ks.vendor.rx", value)
+            }
+        }
+    }
+
+    // Collapse identical consecutive packets so the 500-entry log isn't flooded.
+    private val lastPrivate = HashMap<String, Pair<String, Int>>()
+    private fun privateLog(tag: String, value: ByteArray) {
+        val hex = value.toHex()
+        val (last, n) = lastPrivate[tag] ?: ("" to 0)
+        if (hex == last) {
+            lastPrivate[tag] = hex to n + 1
+            if ((n + 1) % 20 == 0) log.add("$tag.repeat", "count" to n + 1)
+            return
+        }
+        lastPrivate[tag] = hex to 0
+        log.add(tag, "hex" to hex, "len" to value.size)
+    }
+
+    private suspend fun setup(g: BluetoothGatt) {
+        try {
+            val ftms = g.getService(Uuids.FTMS) ?: throw IOException("FTMS service missing")
+            val found = HashMap<UUID, BluetoothGattCharacteristic>()
+            for (u in listOf(Uuids.TREADMILL_DATA, Uuids.CONTROL_POINT, Uuids.MACHINE_STATUS, Uuids.SPEED_RANGE)) {
+                ftms.getCharacteristic(u)?.let { found[u] = it }
+            }
+            g.getService(Uuids.KS_SUPPLEMENT)?.let { s ->
+                s.getCharacteristic(Uuids.KS_NOTIFY)?.let { found[Uuids.KS_NOTIFY] = it }
+                s.getCharacteristic(Uuids.KS_WRITE)?.let { found[Uuids.KS_WRITE] = it }
+            }
+            g.getService(Uuids.VENDOR)?.getCharacteristic(Uuids.VENDOR_NOTIFY)?.let { found[Uuids.VENDOR_NOTIFY] = it }
+            if (Uuids.TREADMILL_DATA !in found || Uuids.CONTROL_POINT !in found) throw IOException("treadmill data/control point missing")
+            chars = found
+
+            found[Uuids.SPEED_RANGE]?.let { c ->
+                parseSpeedRange(read(c))?.let {
+                    _range.value = it
+                    log.add("ble.range", "min" to it.min, "max" to it.max, "step" to it.step)
+                }
+            }
+            subscribe(Uuids.CONTROL_POINT)
+            subscribe(Uuids.TREADMILL_DATA)
+            if (Uuids.MACHINE_STATUS in found) subscribe(Uuids.MACHINE_STATUS)
+
+            attempt = 0
+            _state.value = Conn.CONNECTED
+            log.add("ble.state", "state" to "connected", "ks" to (Uuids.KS_WRITE in found))
+            if (listenPrivate) runCatching { startPrivateListen(g) }.onFailure { log.add("ks.error", "msg" to (it.message ?: "")) }
+            runCatching { cp.command(Cmd.requestControl()) }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log.add("ble.error", "during" to "setup", "msg" to (e.message ?: e.javaClass.simpleName))
+            if (e.message?.contains("missing") == true) wanted = false // not a treadmill: retrying won't help
+            g.disconnect()
+            scope.launch { delay(1500); if (gatt === g) closeGatt("setup failed") }
+        }
+    }
+
+    /**
+     * Debug: read device info and subscribe to KingSmith's extra services.
+     * Reads and subscribes only; never writes to them.
+     */
+    private suspend fun startPrivateListen(g: BluetoothGatt) {
+        g.getService(Uuids.DEVICE_INFO)?.let { s ->
+            for ((field, u) in Uuids.DEVICE_INFO_FIELDS) {
+                val c = s.getCharacteristic(u) ?: continue
+                val v = runCatching { read(c) }.getOrNull() ?: continue
+                log.add("dev.info", "field" to field, "text" to String(v).filter { it in ' '..'~' })
+            }
+        }
+        var n = 0
+        for ((u, tag) in listOf(Uuids.KS_NOTIFY to "ks.rx", Uuids.VENDOR_NOTIFY to "ks.vendor.rx")) {
+            if (u !in chars) { log.add("ks.unavailable", "which" to tag); continue }
+            runCatching { subscribe(u); n++ }.onFailure { log.add("ks.error", "which" to tag, "msg" to (it.message ?: "")) }
+            if (u == Uuids.KS_NOTIFY) supplementSubscribed = true
+        }
+        if (n > 0) log.add("ks.listening")
+    }
+
+    private suspend fun read(c: BluetoothGattCharacteristic): ByteArray {
+        val g = gatt ?: throw IOException("not connected")
+        return gattQueue.run { g.readCharacteristic(c) } ?: ByteArray(0)
+    }
+
+    private suspend fun subscribe(u: UUID) {
+        val g = gatt ?: throw IOException("not connected")
+        val c = chars[u] ?: throw IOException("missing $u")
+        g.setCharacteristicNotification(c, true)
+        val d = c.getDescriptor(Uuids.CCCD) ?: throw IOException("no CCCD")
+        val value = if (c.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0)
+            BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        gattQueue.run { g.writeDescriptor(d, value) == BluetoothStatusCodes.SUCCESS }
+    }
+
+    private suspend fun writeChar(u: UUID, bytes: ByteArray) {
+        val g = gatt ?: throw IOException("not connected")
+        val c = chars[u] ?: throw IOException("not connected")
+        gattQueue.run { g.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS }
+    }
+
+    suspend fun start() = cp.command(Cmd.start())
+    suspend fun setSpeed(kmh: Double) = cp.command(Cmd.setSpeed(kmh, _range.value))
+    suspend fun stop(): String = cp.stop()
+
+    val supplementAvailable get() = Uuids.KS_WRITE in chars && Uuids.KS_NOTIFY in chars
+
+    /**
+     * Experimental: one KingSmith property READ (see Supplement). Returns the
+     * reply as hex, or null if the treadmill doesn't answer within 2 s.
+     */
+    suspend fun readProperty(id: Int): String? {
+        if (!supplementAvailable) throw IOException("supplement service not found")
+        if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
+        val bytes = Supplement.readProperty(id)
+        log.add("ks.tx", "hex" to bytes.toHex(), "prop" to (Supplement.PROPERTIES[id] ?: "?"))
+        val result = coroutineScope {
+            // UNDISPATCHED: the reply collector is subscribed before the write goes out.
+            val wait = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(2000) { _supplement.first { (it.firstOrNull()?.toInt()?.and(0xff)) == Supplement.PROPERTY } }
+            }
+            writeChar(Uuids.KS_WRITE, bytes)
+            wait.await()
+        }
+        log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
+            "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false))
+        return result?.toHex()
+    }
+}

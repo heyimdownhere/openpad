@@ -39,7 +39,7 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] 3 preset speed buttons (default 1.5 / 2.5 / 3.7): tap = start or switch to that speed, long-press = edit; saved on the phone only
 
 ## 3. Live stats
-- [ ] Parse Treadmill Data using every flag field (`js/parse.js`, no BLE dependencies)
+- [ ] Parse Treadmill Data using every flag field (`web/js/parse.js`, no BLE dependencies)
 - [ ] Show current speed, distance, elapsed time and calories
 - [ ] Show steps, if the C2S reports them anywhere
 - [ ] Hide fields the device doesn't send instead of showing 0
@@ -82,16 +82,31 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] Unit tests for command encoding (speed → bytes, clamping)
 - [ ] Manual test checklist: connect, start, speed up/down, remote stop, disconnect mid-walk, reconnect
 
+## Android app (docs/android.md)
+- [x] Kotlin + Compose project in `android/`, release APK ~2.1 MB, no INTERNET permission
+- [x] Port protocol, units, session, log and STOP logic from the web app, with 37 JVM unit tests
+- [x] Walk screen (mockup 18): speed, tiles, speed rail, 3 presets (long-press to edit), START/STOP
+- [x] Connect: scan for FTMS / `KS-` devices, remember the treadmill, reconnect on launch
+- [x] Foreground service: stays connected with the screen off; notification − / STOP / + (lock screen)
+- [x] Safety: full-screen alarm + high-priority notification + vibration on link loss or refused STOP
+- [x] History (SQLite) with today/week totals, delete, CSV export via the system file picker
+- [x] Settings: units, theme (Auto / OLED / Navy), log Copy / Save / Clear, Developer tools
+- [x] No backups (`allowBackup=false`, extraction rules exclude everything)
+- [ ] Install on the phone and run the manual checklist: connect, start, presets, rail, lock-screen STOP, remote stop, walk out of range, reconnect
+- [ ] Health Connect export (opt-in), maybe later
+
 ## Research: device health (see docs/private-channel.md)
-- [x] Listen-only logging of KingSmith's private channel + device info (Settings → Developer)
-- [ ] Run a listen session on the C2S and record what arrives
-- [x] Recover the private packet format from KS Fit's Flutter code (property IDs, command groups, checksum)
-- [ ] Verify a single read of property 5 (errCode) on the device, belt stopped
-- [ ] If voltage / current / error codes / total run time are readable without writes, show them in Settings
+- [x] Listen-only logging + device info (Settings → Developer, both apps)
+- [x] Recover the supplement protocol from KS Fit's Flutter code (groups 0x71–0x75, frame, checksum, property IDs)
+- [x] Correct the C2S GATT table: supplement service is `24e2521c…0a00` (not `eed6d5cc…`, which was another device)
+- [ ] Run a listen session on the C2S and record what arrives (`ks.rx`, `ks.vendor.rx`, any `0x73` events)
+- [ ] Native app: one **Read error code** (`72 00 01 05 78`) with the belt stopped; record reply or no reply
+- [ ] If no reply: decide whether sending unlock (`0x71 0x05 …`) is acceptable
+- [ ] If error code / run time / current are readable without writes, show them in Settings
 
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
 - Offline caching (service worker)
 - Interval programmes and step or distance goals
 - Charts
-- Native Android wrapper for Health Connect sync and screen-off operation
+- ~~Native Android wrapper for Health Connect sync and screen-off operation~~ (done as a full native app)

@@ -1,0 +1,87 @@
+// On-device storage: session history in SQLite, settings in SharedPreferences.
+// Nothing here is ever backed up or synced (allowBackup=false, no network permission).
+package app.openpad.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import app.openpad.ftms.SpeedUnit
+import app.openpad.ftms.fromSpeed
+import app.openpad.ftms.round2
+import app.openpad.session.Session
+
+class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE sessions (
+                start INTEGER PRIMARY KEY, seconds INTEGER NOT NULL, distance INTEGER NOT NULL,
+                energy INTEGER, steps INTEGER, avg_speed REAL NOT NULL, max_speed REAL NOT NULL)"""
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+
+    fun add(s: Session) {
+        val v = ContentValues().apply {
+            put("start", s.start); put("seconds", s.seconds); put("distance", s.distance)
+            put("energy", s.energy); put("steps", s.steps)
+            put("avg_speed", s.avgSpeed); put("max_speed", s.maxSpeed)
+        }
+        writableDatabase.insertWithOnConflict("sessions", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun remove(start: Long) {
+        writableDatabase.delete("sessions", "start = ?", arrayOf(start.toString()))
+    }
+
+    fun all(): List<Session> = readableDatabase.rawQuery(
+        "SELECT start, seconds, distance, energy, steps, avg_speed, max_speed FROM sessions ORDER BY start DESC", null
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(
+                Session(
+                    start = c.getLong(0), seconds = c.getInt(1), distance = c.getInt(2),
+                    energy = if (c.isNull(3)) null else c.getInt(3),
+                    steps = if (c.isNull(4)) null else c.getInt(4),
+                    avgSpeed = c.getDouble(5), maxSpeed = c.getDouble(6),
+                )
+            )
+        }
+    }
+}
+
+enum class ThemeChoice { AUTO, OLED, NAVY }
+
+/** The default presets: 1.5 / 2.5 / 3.7 mph, stored in km/h. */
+val DEFAULT_PRESETS: List<Double> = listOf(1.5, 2.5, 3.7).map { round2(fromSpeed(it, SpeedUnit.MPH)) }
+
+class Prefs(context: Context) {
+    private val p = context.getSharedPreferences("openpad", Context.MODE_PRIVATE)
+
+    var unit: SpeedUnit
+        get() = if (p.getString("units", "mph") == "kmh") SpeedUnit.KMH else SpeedUnit.MPH
+        set(v) = p.edit().putString("units", if (v == SpeedUnit.KMH) "kmh" else "mph").apply()
+
+    var theme: ThemeChoice
+        get() = runCatching { ThemeChoice.valueOf(p.getString("theme", "AUTO")!!) }.getOrDefault(ThemeChoice.AUTO)
+        set(v) = p.edit().putString("theme", v.name).apply()
+
+    var presets: List<Double>
+        get() = p.getString("presets.kmh", null)?.split(',')?.mapNotNull { it.toDoubleOrNull() }
+            ?.takeIf { l -> l.size == 3 && l.all { it > 0 && it < 20 } } ?: DEFAULT_PRESETS
+        set(v) = p.edit().putString("presets.kmh", v.joinToString(",")).apply()
+
+    var listenPrivate: Boolean
+        get() = p.getBoolean("listenPrivate", false)
+        set(v) = p.edit().putBoolean("listenPrivate", v).apply()
+
+    /** Last treadmill, so the next launch connects without scanning. Stays on the phone. */
+    var lastAddress: String?
+        get() = p.getString("device.address", null)
+        set(v) = p.edit().putString("device.address", v).apply()
+
+    var lastName: String?
+        get() = p.getString("device.name", null)
+        set(v) = p.edit().putString("device.name", v).apply()
+}

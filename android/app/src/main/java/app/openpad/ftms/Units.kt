@@ -1,0 +1,36 @@
+// Display units. The treadmill always speaks km/h (FTMS), so speeds are
+// stored and sent in km/h and only converted for display. Mirrors web/js/units.js.
+package app.openpad.ftms
+
+enum class SpeedUnit(val speed: String, val dist: String) {
+    MPH("mph", "mi"), KMH("km/h", "km");
+}
+
+const val KM_PER_MI = 1.609344
+
+fun speedIn(kmh: Double?, u: SpeedUnit) = (kmh ?: 0.0).let { if (u == SpeedUnit.MPH) it / KM_PER_MI else it }
+fun fromSpeed(v: Double, u: SpeedUnit) = if (u == SpeedUnit.MPH) v * KM_PER_MI else v
+fun distIn(m: Int?, u: SpeedUnit) = (m ?: 0) / if (u == SpeedUnit.MPH) 1609.344 else 1000.0
+
+fun fmtSpeed(kmh: Double?, u: SpeedUnit) = "%.1f".format(speedIn(kmh, u))
+fun fmtDist(m: Int?, u: SpeedUnit) = "%.2f".format(distIn(m, u))
+
+fun fmtTime(seconds: Int?): String {
+    val s = maxOf(0, seconds ?: 0)
+    val h = s / 3600; val m = (s % 3600) / 60; val x = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, x) else "%d:%02d".format(m, x)
+}
+
+/**
+ * One step up/down in the user's unit (0.1 mph or 0.1 km/h), snapped to what
+ * the treadmill accepts. Always moves at least one device step so repeated
+ * taps never get stuck on a rounding boundary.
+ */
+fun stepSpeed(kmh: Double, dir: Int, u: SpeedUnit, range: SpeedRange?): Double {
+    val r = range ?: SpeedRange.DEFAULT
+    if (u != SpeedUnit.MPH) return clampSpeed(kmh + dir * r.step, r)
+    val shown = roundHalfUp(speedIn(kmh, SpeedUnit.MPH) * 10) / 10
+    var next = clampSpeed(fromSpeed(shown + dir * 0.1, SpeedUnit.MPH), r)
+    if (next == clampSpeed(kmh, r)) next = clampSpeed(kmh + dir * r.step, r)
+    return next
+}

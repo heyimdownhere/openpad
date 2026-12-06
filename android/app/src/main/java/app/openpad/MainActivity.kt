@@ -1,0 +1,227 @@
+package app.openpad
+
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.openpad.ui.ConnectScreen
+import app.openpad.ui.HistoryScreen
+import app.openpad.ui.OpenPadTheme
+import app.openpad.ui.PadButton
+import app.openpad.ui.SettingsActions
+import app.openpad.ui.SettingsScreen
+import app.openpad.ui.WalkActions
+import app.openpad.ui.WalkScreen
+import app.openpad.ui.palFor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+class MainActivity : ComponentActivity() {
+    private val controller get() = (application as OpenPadApp).controller
+    private var afterGrant: (() -> Unit)? = null
+
+    private val btPerms = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+
+    private val askPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val then = afterGrant; afterGrant = null
+        if (hasBt()) ensureOn(then) else controller.toast("OpenPad needs the Nearby devices permission to talk to the treadmill.")
+    }
+    private val askEnable = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val then = afterGrant; afterGrant = null
+        if (controller.tm.bluetoothOn) then?.invoke()
+    }
+
+    private fun hasBt() = btPerms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    /** Make sure we have permission and Bluetooth is on, then run [then]. */
+    private fun withBluetooth(then: () -> Unit) {
+        val need = (btPerms + Manifest.permission.POST_NOTIFICATIONS).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isEmpty()) return ensureOn(then)
+        afterGrant = then
+        askPerms.launch(need.toTypedArray())
+    }
+
+    private fun ensureOn(then: (() -> Unit)?) {
+        if (controller.tm.bluetoothOn) { then?.invoke(); return }
+        afterGrant = then
+        askEnable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        autoConnect = savedInstanceState == null
+        setContent { Root() }
+    }
+
+    private var autoConnect = false
+
+    override fun onStart() {
+        super.onStart()
+        // Reconnect to the last treadmill straight away when we already can.
+        // Done in onStart (visible) so Android allows the foreground service.
+        if (autoConnect && hasBt() && controller.tm.bluetoothOn) controller.connectLast()
+        autoConnect = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        controller.scanner.stop()
+        controller.log.flush()
+    }
+
+    private enum class Page { HISTORY, SETTINGS }
+
+    @Composable
+    private fun Root() {
+        val c = controller
+        val ui by c.ui.collectAsStateWithLifecycle()
+        val pal = palFor(ui.theme)
+        val scope = rememberCoroutineScope()
+        var page by rememberSaveable { mutableStateOf<Page?>(null) }
+        var toast by remember { mutableStateOf<String?>(null) }
+        val view = LocalView.current
+
+        LaunchedEffect(pal) {
+            enableEdgeToEdge(SystemBarStyle.dark(pal.bg.toArgb()), SystemBarStyle.dark(pal.bg.toArgb()))
+        }
+        LaunchedEffect(Unit) { c.toasts.collect { toast = it; delay(2600); toast = null } }
+        // Keep the screen awake for the whole walk.
+        DisposableEffect(ui.sessionActive || ui.running) {
+            view.keepScreenOn = ui.sessionActive || ui.running
+            onDispose { view.keepScreenOn = false }
+        }
+        BackHandler(page != null) { page = null }
+
+        val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+            uri ?: return@rememberLauncherForActivityResult
+            scope.launch {
+                runCatching { contentResolver.openOutputStream(uri)?.use { it.write(c.csv().toByteArray()) } }
+                    .onSuccess { c.toast("Exported") }.onFailure { c.toast("Export failed") }
+            }
+        }
+        val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            uri ?: return@rememberLauncherForActivityResult
+            runCatching { contentResolver.openOutputStream(uri)?.use { it.write(c.log.text().toByteArray()) } }
+                .onSuccess { c.toast("Log saved") }.onFailure { c.toast("Couldn't save") }
+        }
+
+        OpenPadTheme(pal) {
+            Box(Modifier.fillMaxSize().background(pal.bg).safeDrawingPadding()) {
+                when (page) {
+                    Page.HISTORY -> {
+                        val sessions by c.history.collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { c.loadHistory() }
+                        HistoryScreen(sessions, ui.unit, onBack = { page = null }, onDelete = c::deleteSession,
+                            onExport = { saveCsv.launch("openpad-${LocalDate.now()}.csv") })
+                    }
+                    Page.SETTINGS -> {
+                        var logText by remember { mutableStateOf(c.log.text()) }
+                        LaunchedEffect(Unit) { while (true) { delay(2000); logText = c.log.text() } }
+                        SettingsScreen(ui, logText, BuildConfig.VERSION_NAME, SettingsActions(
+                            back = { page = null },
+                            unit = c::setUnit,
+                            theme = c::setTheme,
+                            copyLog = {
+                                getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))
+                                c.toast("Log copied")
+                            },
+                            saveLog = { saveLog.launch("openpad-log.txt") },
+                            clearLog = { c.log.clear(); logText = "" },
+                            listen = c::setListenPrivate,
+                            readErrorCode = c::readErrorCode,
+                            disconnect = c::disconnect,
+                            forget = c::forgetDevice,
+                        ))
+                    }
+                    null -> if (ui.wanted || ui.connected) {
+                        WalkScreen(ui, WalkActions(
+                            main = c::mainButton,
+                            nudge = c::nudge,
+                            setTarget = { c.setTarget(it) },
+                            preset = c::preset,
+                            savePreset = c::savePreset,
+                            defaultPreset = c::resetPreset,
+                            history = { page = Page.HISTORY },
+                            settings = { page = Page.SETTINGS },
+                            cancel = c::disconnect,
+                        ))
+                    } else {
+                        val scanning by c.scanner.scanning.collectAsStateWithLifecycle()
+                        val found by c.scanner.found.collectAsStateWithLifecycle()
+                        DisposableEffect(Unit) { onDispose { c.scanner.stop() } }
+                        ConnectScreen(ui, scanning, found,
+                            onConnectLast = { withBluetooth { c.connectLast() } },
+                            onScan = { withBluetooth { c.scanner.start() } },
+                            onPick = c::connect,
+                            onHistory = { page = Page.HISTORY },
+                            onSettings = { page = Page.SETTINGS })
+                    }
+                }
+
+                toast?.let {
+                    Text(it, color = pal.bg, textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp, start = 24.dp, end = 24.dp)
+                            .clip(RoundedCornerShape(50)).background(pal.text).padding(horizontal = 16.dp, vertical = 10.dp))
+                }
+            }
+            ui.alarm?.let { a -> AlarmOverlay(a, c::dismissAlarm) }
+        }
+    }
+
+    @Composable
+    private fun AlarmOverlay(a: Alarm, dismiss: () -> Unit) {
+        Column(
+            Modifier.fillMaxSize().background(Color(0xFFB3261E)).clickable(enabled = false) {}.safeDrawingPadding().padding(32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(a.title, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Text(a.text, color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
+            if (a.reconnecting) Text("Reconnecting…", color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
+            PadButton("Dismiss", dismiss, Modifier.padding(top = 24.dp), bg = Color.White, fg = Color.Black, height = 56.dp)
+        }
+    }
+}
+

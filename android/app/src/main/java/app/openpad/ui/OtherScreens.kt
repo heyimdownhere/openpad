@@ -1,0 +1,247 @@
+// Connect, History and Settings screens.
+package app.openpad.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.openpad.R
+import app.openpad.WalkUi
+import app.openpad.ble.Found
+import app.openpad.data.ThemeChoice
+import app.openpad.ftms.SpeedUnit
+import app.openpad.ftms.fmtDist
+import app.openpad.ftms.fmtSpeed
+import app.openpad.ftms.fmtTime
+import app.openpad.session.Session
+import app.openpad.session.startOfDay
+import app.openpad.session.startOfWeek
+import app.openpad.session.totals
+import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+@Composable
+private fun PageHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+        IconText("←", "Back", onBack)
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun Hint(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = LocalPal.current.dim, fontSize = 14.sp, modifier = modifier)
+}
+
+// ---------------- Connect ----------------
+
+@Composable
+fun ConnectScreen(
+    ui: WalkUi, scanning: Boolean, found: List<Found>,
+    onConnectLast: () -> Unit, onScan: () -> Unit, onPick: (Found) -> Unit,
+    onHistory: () -> Unit, onSettings: () -> Unit,
+) {
+    val pal = LocalPal.current
+    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.weight(1f))
+        Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(84.dp).clip(RoundedCornerShape(20.dp)))
+        Text("OpenPad", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 28.dp))
+
+        if (ui.hasLastDevice && !scanning) {
+            PadButton("Connect to ${ui.lastDeviceName ?: "treadmill"}", onConnectLast, Modifier.fillMaxWidth(),
+                bg = pal.accent, fg = pal.onAccent, height = 80.dp, fontSize = 20.sp, weight = FontWeight.ExtraBold, radius = 20.dp)
+            TextButton(onClick = onScan, modifier = Modifier.padding(top = 8.dp)) { Text("Find a different treadmill", color = pal.dim) }
+        } else if (!scanning) {
+            PadButton("Find treadmill", onScan, Modifier.fillMaxWidth(), bg = pal.accent, fg = pal.onAccent,
+                height = 80.dp, fontSize = 22.sp, weight = FontWeight.ExtraBold, radius = 20.dp)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = pal.accent)
+                Text("  Looking for treadmills…", color = pal.dim)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                for (f in found) {
+                    PadButton("${f.name}   ${bars(f.rssi)}", { onPick(f) }, Modifier.fillMaxWidth(), height = 64.dp, fontSize = 18.sp)
+                }
+            }
+            if (found.isEmpty()) Hint("Make sure the treadmill is on and KS Fit is closed.", Modifier.padding(top = 8.dp))
+        }
+        Hint("Close KS Fit first: the treadmill accepts one connection at a time.", Modifier.padding(top = 16.dp))
+        Spacer(Modifier.weight(1f))
+        Row {
+            TextButton(onClick = onHistory) { Text("History", color = pal.dim) }
+            TextButton(onClick = onSettings) { Text("Settings", color = pal.dim) }
+        }
+    }
+}
+
+private fun bars(rssi: Int) = when {
+    rssi > -60 -> "▂▄▆█"; rssi > -70 -> "▂▄▆"; rssi > -80 -> "▂▄"; else -> "▂"
+}
+
+// ---------------- History ----------------
+
+private val WHEN = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a")
+
+@Composable
+fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, onDelete: (Long) -> Unit, onExport: () -> Unit) {
+    val pal = LocalPal.current
+    var confirm by remember { mutableStateOf<Session?>(null) }
+    val now = System.currentTimeMillis()
+    fun fmt(t: app.openpad.session.Totals) = if (t.count > 0) "${fmtDist(t.distance, unit)} ${unit.dist} · ${fmtTime(t.seconds)}" else "–"
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        PageHeader("History", onBack)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, t) in listOf("Today" to totals(sessions, startOfDay(now)), "This week" to totals(sessions, startOfWeek(now)))) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(pal.panel).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, color = pal.dim, fontSize = 13.sp)
+                    Text(fmt(t), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    if (t.steps > 0) Text("${NumberFormat.getIntegerInstance().format(t.steps)} steps", color = pal.dim, fontSize = 13.sp)
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(sessions, key = { it.start }) { s ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.panel).padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(WHEN.format(Instant.ofEpochMilli(s.start).atZone(ZoneId.systemDefault())))
+                        Text(buildString {
+                            append("${fmtDist(s.distance, unit)} ${unit.dist} · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed, unit)} ${unit.speed} avg")
+                            s.steps?.let { append(" · ${NumberFormat.getIntegerInstance().format(it)} steps") }
+                            s.energy?.let { append(" · $it kcal") }
+                        }, color = pal.dim, fontSize = 13.sp)
+                    }
+                    IconText("✕", "Delete walk") { confirm = s }
+                }
+            }
+        }
+        if (sessions.isEmpty()) Hint("No walks yet.", Modifier.padding(bottom = 12.dp))
+        PadButton("Export CSV", onExport, Modifier.fillMaxWidth().padding(vertical = 12.dp), enabled = sessions.isNotEmpty())
+    }
+
+    confirm?.let { s ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Delete this walk?") },
+            text = { Text(WHEN.format(Instant.ofEpochMilli(s.start).atZone(ZoneId.systemDefault()))) },
+            confirmButton = { TextButton(onClick = { onDelete(s.start); confirm = null }) { Text("Delete", color = pal.stop) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+// ---------------- Settings ----------------
+
+class SettingsActions(
+    val back: () -> Unit,
+    val unit: (SpeedUnit) -> Unit,
+    val theme: (ThemeChoice) -> Unit,
+    val copyLog: () -> Unit,
+    val saveLog: () -> Unit,
+    val clearLog: () -> Unit,
+    val listen: (Boolean) -> Unit,
+    val readErrorCode: () -> Unit,
+    val disconnect: () -> Unit,
+    val forget: () -> Unit,
+)
+
+@Composable
+fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActions) {
+    val pal = LocalPal.current
+    var confirmRead by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+        PageHeader("Settings", a.back)
+
+        Section("Units")
+        Choices(listOf(SpeedUnit.MPH to "mph · miles", SpeedUnit.KMH to "km/h · km"), ui.unit, a.unit)
+
+        Section("Theme")
+        Choices(listOf(ThemeChoice.AUTO to "Auto", ThemeChoice.OLED to "OLED", ThemeChoice.NAVY to "Navy"), ui.theme, a.theme)
+
+        Section("Treadmill")
+        Hint(when {
+            ui.connected -> "${ui.deviceName ?: "Treadmill"}" + (ui.range?.let { " · ${fmtSpeed(it.min, ui.unit)}–${fmtSpeed(it.max, ui.unit)} ${ui.unit.speed}" } ?: "")
+            ui.hasLastDevice -> "${ui.lastDeviceName ?: "Treadmill"} (not connected)"
+            else -> "No treadmill saved."
+        })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            PadButton("Disconnect", a.disconnect, Modifier.weight(1f), enabled = ui.wanted || ui.connected)
+            PadButton("Forget", a.forget, Modifier.weight(1f), enabled = ui.hasLastDevice)
+        }
+
+        Section("Troubleshooting log")
+        Hint("Stored only on this phone. It holds connection events and raw treadmill bytes, never personal details. Nothing is sent anywhere unless you share it yourself.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            PadButton("Copy", a.copyLog, Modifier.weight(1f))
+            PadButton("Save…", a.saveLog, Modifier.weight(1f))
+            PadButton("Clear", a.clearLog, Modifier.weight(1f))
+        }
+        Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(pal.panel)
+            .verticalScroll(rememberScrollState(Int.MAX_VALUE)).horizontalScroll(rememberScrollState()).padding(10.dp)) {
+            SelectionContainer {
+                Text(logText.ifBlank { "(empty)" }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, softWrap = false)
+            }
+        }
+
+        Section("Developer")
+        Hint("Listen-only: records what the treadmill sends on KingSmith's extra Bluetooth services into the log. OpenPad never writes to them. Takes effect on the next connect.")
+        Choices(listOf(false to "Listen: off", true to "Listen: on"), ui.listenPrivate, a.listen)
+        Spacer(Modifier.size(8.dp))
+        PadButton("Read error code (experimental)", { confirmRead = true }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
+        Hint("Sends one read request (72 00 01 05 78) with the belt stopped, and logs the reply.", Modifier.padding(top = 6.dp))
+
+        Text("OpenPad $version. No accounts, no analytics. This app has no internet permission.",
+            color = pal.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
+    }
+
+    if (confirmRead) AlertDialog(
+        onDismissRequest = { confirmRead = false },
+        title = { Text("Read error code?") },
+        text = { Text("Sends one KingSmith property read to the treadmill (belt must be stopped). It's a read, not a setting change, but the format is reverse-engineered and unverified. Stand clear of the belt.") },
+        confirmButton = { TextButton(onClick = { confirmRead = false; a.readErrorCode() }) { Text("Send once") } },
+        dismissButton = { TextButton(onClick = { confirmRead = false }) { Text("Cancel") } },
+    )
+}
