@@ -97,6 +97,18 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [ ] Run the manual checklist on the real treadmill: connect, start, presets, rail, lock-screen STOP, remote stop, walk out of range, reconnect
 - [ ] Health Connect export (opt-in), maybe later
 
+## Next session: first real-treadmill test (2026-12-06)
+
+OpenPad 0.2.1 is already installed on the phone.
+
+- [ ] Settings → Developer → turn **Listen** on
+- [ ] Close KS Fit, open OpenPad → **Find treadmill** → tap **KS-AP-C2S**
+- [ ] Belt stopped for 30 s (does anything arrive on the extra services?)
+- [ ] Walk: tap a preset, try the slider and + / −, change speed at least once
+- [ ] Lock the phone and press **STOP** on the notification
+- [ ] Belt stopped: Settings → Developer → **Read error code** (send once)
+- [ ] Settings → Troubleshooting log → **Copy**, and paste it to Claude to decode
+
 ## Research: device health (see docs/private-channel.md)
 - [x] Listen-only logging + device info (Settings → Developer, both apps)
 - [x] Recover the supplement protocol from KS Fit's Flutter code (groups 0x71–0x75, frame, checksum, property IDs)
