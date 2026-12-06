@@ -1,0 +1,97 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-06T13:20:00Z"
+ },
+ "title": "OpenPad walk screen variations",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "A \u00b7 Today (shipped)"
+  },
+  "Dial.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "B \u00b7 Speed dial"
+  },
+  "Glance.dc.html": {
+   "x": 940,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "C \u00b7 Glance"
+  },
+  "Goal.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "D \u00b7 Daily goal"
+  },
+  "Thumb.dc.html": {
+   "x": 1880,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "E \u00b7 One-thumb (Navy & amber)"
+  },
+  "MixF.dc.html": {
+   "x": 0,
+   "y": 1184,
+   "w": 390,
+   "h": 844,
+   "title": "F \u00b7 Shipped + goal strip + big labels"
+  },
+  "MixG.dc.html": {
+   "x": 470,
+   "y": 1184,
+   "w": 390,
+   "h": 844,
+   "title": "G \u00b7 Time hero + goal + rail"
+  },
+  "MixH.dc.html": {
+   "x": 940,
+   "y": 1184,
+   "w": 390,
+   "h": 844,
+   "title": "H \u00b7 Stacked stats + goal pill + rail"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Dial.dc.html",
+  "Glance.dc.html",
+  "Goal.dc.html",
+  "Thumb.dc.html",
+  "MixF.dc.html",
+  "MixG.dc.html",
+  "MixH.dc.html"
+ ],
+ "notes": {
+  "t": {
+   "x": 0,
+   "y": -260,
+   "text": "OpenPad \u00b7 walk screen variations",
+   "kind": "title1",
+   "maxW": 2270
+  },
+  "t2": {
+   "x": 0,
+   "y": 924,
+   "text": "A + C + D combined",
+   "kind": "title1",
+   "maxW": 1330
+  }
+ },
+ "designSystems": []
+}

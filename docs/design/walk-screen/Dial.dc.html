@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenPad speed dial</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;border:0;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #000000; color: #F2F3F5; font-family: Inter, system-ui, sans-serif; padding: 12px 20px 20px; display: flex; flex-direction: column; gap: 16px; font-variant-numeric: tabular-nums">
+  <div style="display: flex; align-items: center; height: 48px; gap: 8px">
+    <span style="width: 9px; height: 9px; border-radius: 50%; background: #30D158"></span>
+    <span style="color: #9A9EA6; font-size: 15px; flex-grow: 1">Walking · 26:12</span>
+    <button aria-label="History" style="width: 44px; height: 44px; background: transparent; color: #9A9EA6; display: flex; align-items: center; justify-content: center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>
+    </button>
+    <button aria-label="Settings" style="width: 44px; height: 44px; background: transparent; color: #9A9EA6; display: flex; align-items: center; justify-content: center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>
+    </button>
+  </div>
+  <div style="position: relative; width: 330px; height: 330px; align-self: center; margin-top: 8px">
+    <svg width="330" height="330" viewBox="0 0 330 330" role="img" aria-label="Speed 2.6 of 4.0 mph">
+      <path d="M 66 264 A 140 140 0 1 1 264 264" fill="none" stroke="#1C1D21" stroke-width="22" stroke-linecap="round"></path>
+      <path d="M 66 264 A 140 140 0 0 1 187 27" fill="none" stroke="#30D158" stroke-width="22" stroke-linecap="round"></path>
+      <circle cx="187" cy="27" r="17" fill="#FFFFFF"></circle>
+    </svg>
+    <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center">
+      <div style="font-size: 96px; line-height: 92px; font-weight: 700; letter-spacing: -3px">2.6</div>
+      <div style="color: #9A9EA6; font-size: 17px; margin-top: 4px">mph</div>
+    </div>
+    <button aria-label="Slower" style="position: absolute; left: 72px; bottom: 0; width: 64px; height: 64px; border-radius: 32px; background: #1C1D21; color: #F2F3F5; font-size: 30px">−</button>
+    <button aria-label="Faster" style="position: absolute; right: 72px; bottom: 0; width: 64px; height: 64px; border-radius: 32px; background: #1C1D21; color: #F2F3F5; font-size: 30px">+</button>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center">
+    <div><div style="font-size: 24px; font-weight: 600">1.14</div><div style="color: #9A9EA6; font-size: 13px">mi</div></div>
+    <div><div style="font-size: 24px; font-weight: 600">2,941</div><div style="color: #9A9EA6; font-size: 13px">steps</div></div>
+    <div><div style="font-size: 24px; font-weight: 600">96</div><div style="color: #9A9EA6; font-size: 13px">kcal</div></div>
+  </div>
+  <div style="flex-grow: 1"></div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+    <button style="height: 56px; border-radius: 28px; background: #111214; color: #F2F3F5; font-size: 20px; font-weight: 600">1.8</button>
+    <button style="height: 56px; border-radius: 28px; background: transparent; color: #30D158; font-size: 20px; font-weight: 600; box-shadow: inset 0 0 0 2px #30D158">2.6</button>
+    <button style="height: 56px; border-radius: 28px; background: #111214; color: #F2F3F5; font-size: 20px; font-weight: 600">3.4</button>
+  </div>
+  <button style="height: 84px; border-radius: 42px; background: #FF453A; color: #FFFFFF; font-size: 26px; font-weight: 800; letter-spacing: 1px">STOP</button>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

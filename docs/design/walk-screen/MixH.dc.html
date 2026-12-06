@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenPad: stacked stats with goal pill</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;border:0;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #000000; color: #F2F3F5; font-family: Inter, system-ui, sans-serif; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 14px; font-variant-numeric: tabular-nums">
+  <div style="display: flex; align-items: center; height: 48px; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px; background: #111214; border-radius: 22px; padding: 0 14px; height: 40px; flex-grow: 1">
+      <svg width="28" height="28" viewBox="0 0 28 28" role="img" aria-label="Daily goal 80 percent"><circle cx="14" cy="14" r="11" fill="none" stroke="#26272C" stroke-width="4"></circle><circle cx="14" cy="14" r="11" fill="none" stroke="#30D158" stroke-width="4" stroke-dasharray="55.3 69.1" stroke-linecap="round" transform="rotate(-90 14 14)"></circle></svg>
+      <span style="font-size: 15px; font-weight: 600">6,412</span><span style="color: #9A9EA6; font-size: 14px">/ 8,000 today</span>
+    </div>
+    <button aria-label="History" style="width: 44px; height: 44px; background: transparent; color: #9A9EA6; display: flex; align-items: center; justify-content: center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg>
+    </button>
+    <button aria-label="Settings" style="width: 44px; height: 44px; background: transparent; color: #9A9EA6; display: flex; align-items: center; justify-content: center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>
+    </button>
+  </div>
+  <div style="display: flex; gap: 16px; flex-grow: 1; min-height: 0">
+    <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 0">
+      <div style="padding: 8px 0 14px">
+        <div style="color: #9A9EA6; font-size: 12px; font-weight: 600; letter-spacing: 2px">SPEED · MPH</div>
+        <div style="font-size: 104px; line-height: 100px; font-weight: 700; letter-spacing: -3px">2.6</div>
+      </div>
+      <div style="height: 1px; background: #26272C"></div>
+      <div style="padding: 14px 0"><div><div style="color: #9A9EA6; font-size: 12px; font-weight: 600; letter-spacing: 2px">TIME</div><div style="font-size: 48px; line-height: 54px; font-weight: 700">26:12</div></div></div>
+      <div style="height: 1px; background: #26272C"></div>
+      <div style="padding: 14px 0"><div><div style="color: #9A9EA6; font-size: 12px; font-weight: 600; letter-spacing: 2px">DISTANCE</div><div style="font-size: 40px; line-height: 46px; font-weight: 700">1.14<span style="font-size: 15px; color: #9A9EA6; font-weight: 500"> mi</span></div></div></div>
+      <div style="height: 1px; background: #26272C"></div>
+      <div style="padding-top: 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px"><div><div style="color: #9A9EA6; font-size: 12px; font-weight: 600; letter-spacing: 2px">STEPS</div><div style="font-size: 26px; line-height: 32px; font-weight: 700">2,941</div></div><div><div style="color: #9A9EA6; font-size: 12px; font-weight: 600; letter-spacing: 2px">KCAL</div><div style="font-size: 26px; line-height: 32px; font-weight: 700">96</div></div></div>
+    </div>
+    <div style="width: 96px; display: flex; flex-direction: column; gap: 8px">
+      <button aria-label="Faster" style="height: 56px; border-radius: 18px; background: #1C1D21; color: #F2F3F5; font-size: 28px">+</button>
+      <div role="slider" aria-label="Speed" aria-valuemin="1" aria-valuemax="4" aria-valuenow="2.6" tabindex="0" style="flex-grow: 1; border-radius: 26px; background: #111214; position: relative; overflow: hidden">
+        <div style="position: absolute; left: 0; right: 0; bottom: 0; height: calc(14px + (100% - 28px) * 0.533); background: #30D158"></div>
+        <div style="position: absolute; left: 10px; width: 36px; bottom: calc(14px + (100% - 28px) * 0.533 - 4px); height: 8px; border-radius: 4px; background: #FFFFFF"></div>
+        <button aria-label="Set 1 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 0.000 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #00210D; font-size: 13px; font-weight: 700">1<span style="width: 14px; height: 2px; border-radius: 1px; background: #00210D"></span></button>
+        <button aria-label="Set 1.5 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 0.167 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #00210D; font-size: 13px; font-weight: 500">1.5<span style="width: 8px; height: 2px; border-radius: 1px; background: #00210D"></span></button>
+        <button aria-label="Set 2 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 0.333 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #00210D; font-size: 13px; font-weight: 700">2<span style="width: 14px; height: 2px; border-radius: 1px; background: #00210D"></span></button>
+        <button aria-label="Set 2.5 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 0.500 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #00210D; font-size: 13px; font-weight: 500">2.5<span style="width: 8px; height: 2px; border-radius: 1px; background: #00210D"></span></button>
+        <button aria-label="Set 3 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 0.667 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #9A9EA6; font-size: 13px; font-weight: 700">3<span style="width: 14px; height: 2px; border-radius: 1px; background: #9A9EA6"></span></button>
+        <button aria-label="Set 3.5 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 0.833 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #9A9EA6; font-size: 13px; font-weight: 500">3.5<span style="width: 8px; height: 2px; border-radius: 1px; background: #9A9EA6"></span></button>
+        <button aria-label="Set 4 mph" style="position: absolute; right: 0; left: 0; bottom: calc(14px + (100% - 28px) * 1.000 - 14px); height: 28px; background: transparent; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; color: #9A9EA6; font-size: 13px; font-weight: 700">4<span style="width: 14px; height: 2px; border-radius: 1px; background: #9A9EA6"></span></button>
+      </div>
+      <button aria-label="Slower" style="height: 56px; border-radius: 18px; background: #1C1D21; color: #F2F3F5; font-size: 28px">−</button>
+    </div>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+    <button style="height: 56px; border-radius: 16px; background: #111214; color: #F2F3F5; font-size: 21px; font-weight: 600">1.8</button>
+    <button style="height: 56px; border-radius: 16px; background: #30D158; color: #00210D; font-size: 21px; font-weight: 600">2.6</button>
+    <button style="height: 56px; border-radius: 16px; background: #111214; color: #F2F3F5; font-size: 21px; font-weight: 600">3.4</button>
+  </div>
+  <button style="height: 84px; border-radius: 22px; background: #FF453A; color: #FFFFFF; font-size: 26px; font-weight: 800; letter-spacing: 1px">STOP</button>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

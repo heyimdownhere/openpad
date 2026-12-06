@@ -37,6 +37,7 @@ cd android && ./install.sh test     # Android unit tests
 - [How it works](docs/how-it-works.md): KS Fit analysis, FTMS protocol, C2S quirks
 - [Android app](docs/android.md): architecture, privacy, build and install
 - [KingSmith extra services](docs/private-channel.md): the supplement protocol and device-health research
+- [Design](docs/design/README.md): UI mockups and variations
 
 ## Safety
 
