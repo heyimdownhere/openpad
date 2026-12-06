@@ -48,6 +48,9 @@ enum class Conn { DISCONNECTED, CONNECTING, CONNECTED }
 
 private val BACKOFF = longArrayOf(1000, 2000, 4000, 8000, 15000)
 
+/** Stop retrying this long after the link drops, unless the belt was moving. */
+private const val GIVE_UP_MS = 60_000L
+
 class Treadmill(private val context: Context, private val log: AppLog, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(Conn.DISCONNECTED)
     val state: StateFlow<Conn> = _state.asStateFlow()
@@ -65,6 +68,13 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     /** True while the user wants to be connected; drives auto-reconnect. */
     @Volatile var wanted = false
         private set
+
+    /** Set by the app: was the belt moving when the link dropped? Then keep retrying. */
+    @Volatile var beltMoving: () -> Boolean = { false }
+    private var lostAt = 0L // when the link dropped; 0 while connected
+    private val _gaveUp = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Fires when auto-reconnect gives up (treadmill asleep or off, belt stopped). */
+    val gaveUp: SharedFlow<Unit> = _gaveUp.asSharedFlow()
 
     var deviceName: String? = null
         private set
@@ -96,6 +106,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         deviceName = name
         wanted = true
         attempt = 0
+        lostAt = 0
         retryJob?.cancel()
         open()
     }
@@ -132,6 +143,14 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             log.add("ble.state", "state" to "disconnected", "why" to reason)
         }
         if (!wanted || device == null) return
+        val t = System.currentTimeMillis()
+        if (lostAt == 0L) lostAt = t
+        if (!beltMoving() && t - lostAt >= GIVE_UP_MS) {
+            wanted = false
+            log.add("ble.gaveup", "afterS" to (t - lostAt) / 1000, "attempts" to attempt)
+            _gaveUp.tryEmit(Unit)
+            return
+        }
         val delayMs = BACKOFF[minOf(attempt++, BACKOFF.size - 1)]
         log.add("ble.retry", "inMs" to delayMs, "attempt" to attempt)
         retryJob?.cancel()
@@ -228,6 +247,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             if (Uuids.MACHINE_STATUS in found) subscribe(Uuids.MACHINE_STATUS)
 
             attempt = 0
+            lostAt = 0
             _state.value = Conn.CONNECTED
             log.add("ble.state", "state" to "connected", "ks" to (Uuids.KS_WRITE in found))
             if (listenPrivate) runCatching { startPrivateListen(g) }.onFailure { log.add("ks.error", "msg" to (it.message ?: "")) }

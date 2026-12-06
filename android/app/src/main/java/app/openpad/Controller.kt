@@ -101,6 +101,8 @@ class Controller(private val app: Application) {
     private var lastSummary: Session? = null
     private var alarm: Alarm? = null
     private var debounce: Job? = null
+    private var stopJob: Job? = null
+    private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
 
     private val tracker = SessionTracker(onEnd = { s ->
@@ -116,7 +118,9 @@ class Controller(private val app: Application) {
     init {
         log.add("app.start", "v" to BuildConfig.VERSION_NAME, "android" to Build.VERSION.SDK_INT)
         tm.listenPrivate = prefs.listenPrivate
+        tm.beltMoving = { speed > 0 }
         scope.launch { tm.state.collect { onState(it) } }
+        scope.launch { tm.gaveUp.collect { onState(Conn.DISCONNECTED); toast("Treadmill not found, stopped trying. It may be asleep.") } }
         scope.launch { tm.data.collect { onData(it) } }
         scope.launch { tm.status.collect { onStatus(it) } }
         scope.launch { tm.range.collect { refresh() } }
@@ -143,6 +147,7 @@ class Controller(private val app: Application) {
             running = r,
             sessionActive = tracker.active,
             stateText = when {
+                speed > 0 && now() < stoppingUntil -> "Stopping…"
                 speed > 0 -> "Walking"
                 r -> "Starting…"
                 tracker.active -> "Paused"
@@ -186,6 +191,7 @@ class Controller(private val app: Application) {
         )
         d.speed?.let {
             speed = it
+            if (it == 0.0) stoppingUntil = 0
             if (now() - touchedAt > 2000) target = if (it > 0) it else target
         }
         val before = tracker.active
@@ -197,7 +203,7 @@ class Controller(private val app: Application) {
     private fun onStatus(ev: Status) {
         when (ev) {
             is Status.Stopped, Status.Paused -> startedAt = 0
-            Status.Started -> startedAt = now()
+            Status.Started -> { startedAt = now(); stoppingUntil = 0 }
             is Status.TargetSpeed -> if (now() - touchedAt > 2000) target = ev.kmh
             else -> {}
         }
@@ -255,10 +261,19 @@ class Controller(private val app: Application) {
         debounce?.cancel()
         stopHoldUntil = now() + 5000
         startedAt = 0; touchedAt = 0
+        // A STOP is already on its way or was accepted and the belt is slowing
+        // (the C2S takes ~10 s): sending more only gets "not permitted" back.
+        if (stopJob?.isActive == true || now() < stoppingUntil) {
+            log.add("stop.skip", "why" to if (stopJob?.isActive == true) "sending" else "slowing")
+            refresh()
+            return
+        }
         refresh()
-        scope.launch {
+        stopJob = scope.launch {
             try {
                 val method = tm.stop()
+                stoppingUntil = now() + 20_000
+                refresh()
                 if (method != "pause") toast("Stopped ($method)")
             } catch (e: Exception) {
                 alarm = Alarm(

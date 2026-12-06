@@ -99,15 +99,22 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Next session: first real-treadmill test (2026-12-06)
 
-OpenPad 0.2.1 is already installed on the phone.
+OpenPad 0.2.1 was installed for this test (0.2.2 now).
 
-- [ ] Settings → Developer → turn **Listen** on
-- [ ] Close KS Fit, open OpenPad → **Find treadmill** → tap **KS-AP-C2S**
+- [x] Settings → Developer → turn **Listen** on
+- [x] Close KS Fit, open OpenPad → **Find treadmill** → tap **KS-AP-C2S**
 - [ ] Belt stopped for 30 s (does anything arrive on the extra services?)
-- [ ] Walk: tap a preset, try the slider and + / −, change speed at least once
+- [x] Walk: tap a preset, try the slider and + / −, change speed at least once
 - [ ] Lock the phone and press **STOP** on the notification
 - [ ] Belt stopped: Settings → Developer → **Read error code** (send once)
-- [ ] Settings → Troubleshooting log → **Copy**, and paste it to Claude to decode
+- [x] Settings → Troubleshooting log → **Copy**, and paste it to Claude to decode
+
+Results (8 min + 48 min walks): the extra services stayed silent; device info read fine
+(KS-C2S, firmware V74.02.26, hardware ST, software V0.0.6). Two bugs found and
+fixed in 0.2.2: a second STOP tap while the belt was slowing sent four refused
+stop commands, and after the treadmill went to sleep the app kept reconnecting
+every 15 s with its notification up (now gives up after 60 s if the belt is
+stopped).
 
 ## Remote control
 
@@ -123,7 +130,8 @@ treadmill firmware; KS Fit has no setting for it either.
 - [x] Listen-only logging + device info (Settings → Developer, both apps)
 - [x] Recover the supplement protocol from KS Fit's Flutter code (groups 0x71–0x75, frame, checksum, property IDs)
 - [x] Correct the C2S GATT table: supplement service is `24e2521c…0a00` (not `eed6d5cc…`, which was another device)
-- [ ] Run a listen session on the C2S and record what arrives (`ks.rx`, `ks.vendor.rx`, any `0x73` events)
+- [x] Run a listen session on the C2S and record what arrives: nothing on `ks.rx` or `ks.vendor.rx` over a 48 min walk (2026-12-06)
+- [ ] Listen again while pressing the remote: do presses send anything on the extra services?
 - [ ] Native app: one **Read error code** (`72 00 01 05 78`) with the belt stopped; record reply or no reply
 - [ ] If no reply: decide whether sending unlock (`0x71 0x05 …`) is acceptable
 - [ ] If error code / run time / current are readable without writes, show them in Settings

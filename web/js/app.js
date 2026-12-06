@@ -91,7 +91,7 @@ function render() {
   const main = $('b-main');
   main.textContent = isRunning ? 'STOP' : 'START';
   main.className = 'btn huge ' + (isRunning ? 'stop' : 'go');
-  $('state').textContent = ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.current ? 'Paused' : 'Stopped';
+  $('state').textContent = ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.current ? 'Paused' : 'Stopped';
 
   const connected = tm.state === 'connected';
   $('dot').className = 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : '');
@@ -124,17 +124,30 @@ function renderSlider(enabled) {
 
 let speedTimer;
 let stopHoldUntil = 0; // after STOP, refuse speed changes for a moment
+let stopping = false; // a STOP is on its way
+let stoppingUntil = 0; // STOP accepted; the belt is slowing down
 
 async function emergencyStop() {
   clearTimeout(speedTimer);
   stopHoldUntil = Date.now() + 5000;
   ui.startedAt = 0; ui.touchedAt = 0;
+  // A STOP is already on its way or was accepted and the belt is slowing
+  // (the C2S takes ~10 s): sending more only gets "not permitted" back.
+  if (stopping || Date.now() < stoppingUntil) {
+    log.add('stop.skip', { why: stopping ? 'sending' : 'slowing' });
+    return render();
+  }
   render();
+  stopping = true;
   try {
     const method = await tm.stop();
+    stoppingUntil = Date.now() + 20000;
     if (method !== 'pause') toast('Stopped (' + method + ')');
   } catch (e) {
     showAlarm('Treadmill refused STOP', 'Use the remote or the treadmill’s own button NOW. OpenPad tried every stop command and the treadmill rejected them all (' + e.message + ').');
+  } finally {
+    stopping = false;
+    render();
   }
 }
 
@@ -275,6 +288,12 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => app
 applyTheme(localStorage.getItem(THEME_KEY));
 
 // ---------- treadmill events ----------
+tm.beltMoving = () => ui.speed > 0;
+tm.addEventListener('gaveup', () => {
+  if (ui.view === 'walk') show('connect');
+  toast('Treadmill not found, stopped trying. It may be asleep.');
+  render();
+});
 tm.addEventListener('state', ({ detail: { state } }) => {
   if (state === 'connected') {
     $('banner').hidden = true;
@@ -295,6 +314,7 @@ tm.addEventListener('data', ({ detail: d }) => {
   Object.assign(ui.reading, d);
   if (d.speed != null) {
     ui.speed = d.speed;
+    if (d.speed === 0) stoppingUntil = 0;
     if (Date.now() - ui.touchedAt > 2000) ui.target = d.speed > 0 ? d.speed : ui.target;
   }
   const before = tracker.current;
@@ -305,7 +325,7 @@ tm.addEventListener('data', ({ detail: d }) => {
 
 tm.addEventListener('status', ({ detail: ev }) => {
   if (ev.type === 'stopped' || ev.type === 'paused') ui.startedAt = 0;
-  if (ev.type === 'started') ui.startedAt = Date.now();
+  if (ev.type === 'started') { ui.startedAt = Date.now(); stoppingUntil = 0; }
   if (ev.type === 'targetSpeed' && Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
   render();
 });

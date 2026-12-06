@@ -15,6 +15,8 @@ export const KS = {
 };
 const DEVICE_INFO = { service: 0x180a, model: 0x2a24, firmware: 0x2a26, hardware: 0x2a27, software: 0x2a28 };
 const BACKOFF = [1000, 2000, 4000, 8000, 15000];
+/** Stop retrying this long after the link drops, unless the belt was moving. */
+const GIVE_UP_MS = 60000;
 const ACTIONS = { [OP.requestControl]: 'control', [OP.setSpeed]: 'speed', [OP.start]: 'start', [OP.stopPause]: 'stop', [OP.reset]: 'reset' };
 
 export class Treadmill extends EventTarget {
@@ -29,6 +31,8 @@ export class Treadmill extends EventTarget {
     this.queue = Promise.resolve();
     this.wanted = false; // user wants to be connected (drives auto-reconnect)
     this.attempt = 0;
+    this.lostAt = 0; // when the link dropped; 0 while connected
+    this.beltMoving = () => false; // set by the app: keep retrying while the belt moves
   }
 
   static get supported() { return !!globalThis.navigator?.bluetooth; }
@@ -97,6 +101,7 @@ export class Treadmill extends EventTarget {
       await status?.startNotifications();
 
       this.attempt = 0;
+      this.lostAt = 0;
       this.setState('connected');
       if (this.listenPrivate) this.startPrivateListen(server).catch((e) => this.log.add('ks.error', { msg: e.message }));
       await this.command(cmd.requestControl()).catch(() => {});
@@ -154,6 +159,14 @@ export class Treadmill extends EventTarget {
     this.chars = {};
     this.setState('disconnected');
     if (!this.wanted || !this.device) return;
+    const now = Date.now();
+    if (!this.lostAt) this.lostAt = now;
+    if (!this.beltMoving() && now - this.lostAt >= GIVE_UP_MS) {
+      this.wanted = false;
+      this.log.add('ble.gaveup', { afterS: Math.floor((now - this.lostAt) / 1000), attempts: this.attempt });
+      this.emit('gaveup', {});
+      return;
+    }
     const delay = BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)];
     this.log.add('ble.retry', { inMs: delay, attempt: this.attempt });
     clearTimeout(this.retryTimer);

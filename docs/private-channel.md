@@ -132,6 +132,16 @@ What we learn:
 - **`73 50 …` events while walking:** these may carry the live values (current,
   run time) without any request.
 
+### Results
+
+- **2026-12-06, listen-only, 8 min + 48 min walks (OpenPad 0.2.1):** Device Information
+  read fine: model `KS-C2S`, firmware `V74.02.26`, hardware `ST`, software
+  `V0.0.6`. Both subscriptions succeeded (`ks.listening`), but **nothing
+  arrived** on `ks.rx` or `ks.vendor.rx`: not with the belt stopped, not while
+  walking, not on speed changes. So the supplement channel doesn't push data
+  by itself; any health values would need a request. The remote wasn't pressed
+  in this session. Error-code read not tried yet.
+
 ## Why we couldn't just sniff KS Fit
 
 Android's HCI snoop log needs root on this Samsung (Galaxy S25 Ultra, December 2026):
