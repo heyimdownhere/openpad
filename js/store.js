@@ -31,8 +31,8 @@ export const store = {
 export function totals(sessions, since) {
   return sessions
     .filter((s) => s.start >= since)
-    .reduce((t, s) => ({ seconds: t.seconds + s.seconds, distance: t.distance + s.distance, energy: t.energy + (s.energy || 0), count: t.count + 1 }),
-      { seconds: 0, distance: 0, energy: 0, count: 0 });
+    .reduce((t, s) => ({ seconds: t.seconds + s.seconds, distance: t.distance + s.distance, energy: t.energy + (s.energy || 0), steps: t.steps + (s.steps || 0), count: t.count + 1 }),
+      { seconds: 0, distance: 0, energy: 0, steps: 0, count: 0 });
 }
 
 export function startOfDay(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
@@ -45,9 +45,9 @@ export function startOfWeek(ms) { // Monday
 export function toCSV(sessions) {
   const pad = (n) => String(n).padStart(2, '0');
   const local = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-  const rows = [['start', 'duration_s', 'distance_m', 'kcal', 'avg_kmh', 'max_kmh']];
+  const rows = [['start', 'duration_s', 'distance_m', 'distance_mi', 'steps', 'kcal', 'avg_kmh', 'max_kmh', 'avg_mph']];
   for (const s of [...sessions].sort((a, b) => a.start - b.start)) {
-    rows.push([local(s.start), s.seconds, s.distance, s.energy ?? '', s.avgSpeed, s.maxSpeed]);
+    rows.push([local(s.start), s.seconds, s.distance, (s.distance / 1609.344).toFixed(2), s.steps ?? '', s.energy ?? '', s.avgSpeed, s.maxSpeed, (s.avgSpeed / 1.609344).toFixed(2)]);
   }
   return rows.map((r) => r.join(',')).join('\n') + '\n';
 }

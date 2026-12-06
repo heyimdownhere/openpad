@@ -54,8 +54,8 @@ test('CSV export and totals', () => {
     { start: day - 86_400_000, seconds: 600, distance: 800, energy: null, avgSpeed: 4.8, maxSpeed: 5 },
   ];
   assert.equal(toCSV(rows),
-    'start,duration_s,distance_m,kcal,avg_kmh,max_kmh\n' +
-    '2026-12-04 08:30,600,800,,4.8,5\n' +
-    '2026-12-05 08:30,1800,2500,120,5,5.5\n');
-  assert.deepEqual(totals(rows, day - 1000), { seconds: 1800, distance: 2500, energy: 120, count: 1 });
+    'start,duration_s,distance_m,distance_mi,steps,kcal,avg_kmh,max_kmh,avg_mph\n' +
+    '2026-12-04 08:30,600,800,0.50,,,4.8,5,2.98\n' +
+    '2026-12-05 08:30,1800,2500,1.55,,120,5,5.5,3.11\n');
+  assert.deepEqual(totals(rows, day - 1000), { seconds: 1800, distance: 2500, energy: 120, steps: 0, count: 1 });
 });

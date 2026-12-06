@@ -3,6 +3,7 @@ import { clampSpeed } from './parse.js';
 import { createLog } from './log.js';
 import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
+import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 
 const VERSION = '0.1.0';
 const $ = (id) => document.getElementById(id);
@@ -33,8 +34,9 @@ const fmtTime = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
 };
-const fmtKm = (m) => ((m || 0) / 1000).toFixed(2);
-const fmtSpeed = (v) => (v ?? 0).toFixed(1);
+let unit = localStorage.getItem('openpad.units') === 'kmh' ? 'kmh' : 'mph';
+const fmtDist = (m) => distIn(m, unit).toFixed(2);
+const fmtSpeed = (kmh) => speedIn(kmh, unit).toFixed(1);
 const running = () => ui.speed > 0 || Date.now() - ui.startedAt < 6000;
 
 // ---------- navigation ----------
@@ -74,11 +76,16 @@ function render() {
   const sum = tracker.summary() || ui.lastSummary;
   const r = ui.reading;
   $('speed').textContent = fmtSpeed(ui.speed);
-  $('dist').textContent = fmtKm(sum?.distance);
+  $('dist').textContent = fmtDist(sum?.distance);
+  $('u-speed').textContent = speedLabel(unit);
+  $('u-dist').textContent = distLabel(unit);
   $('time').textContent = fmtTime(sum?.seconds);
   const kcal = sum?.energy ?? null;
   $('kcal-box').hidden = kcal == null && r.energy == null;
   $('kcal').textContent = kcal ?? 0;
+  const steps = sum?.steps ?? null;
+  $('steps-box').hidden = steps == null && r.steps == null;
+  $('steps').textContent = (steps ?? 0).toLocaleString();
   const isRunning = running();
   const main = $('b-main');
   main.textContent = isRunning ? 'STOP' : 'START';
@@ -115,7 +122,31 @@ function renderSlider(enabled) {
 }
 
 let speedTimer;
+let stopHoldUntil = 0; // after STOP, refuse speed changes for a moment
+
+async function emergencyStop() {
+  clearTimeout(speedTimer);
+  stopHoldUntil = Date.now() + 5000;
+  ui.startedAt = 0; ui.touchedAt = 0;
+  render();
+  try {
+    const method = await tm.stop();
+    if (method !== 'pause') toast('Stopped (' + method + ')');
+  } catch (e) {
+    showAlarm('Treadmill refused STOP', 'Use the remote or the treadmill’s own button NOW. OpenPad tried every stop command and the treadmill rejected them all (' + e.message + ').');
+  }
+}
+
+function showAlarm(title, text) {
+  navigator.vibrate?.([300, 100, 300, 100, 300]);
+  $('banner-title').textContent = title;
+  $('banner-text').textContent = text;
+  $('banner-sub').hidden = true;
+  $('banner').hidden = false;
+}
+
 function setTarget(kmh, { now = false } = {}) {
+  if (Date.now() < stopHoldUntil) return;
   ui.target = clampSpeed(kmh, tm.range);
   ui.touchedAt = Date.now();
   render();
@@ -143,13 +174,13 @@ function setTarget(kmh, { now = false } = {}) {
   s.addEventListener('keydown', (e) => {
     if (s.getAttribute('aria-disabled') === 'true') return;
     const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-    if (d) { e.preventDefault(); setTarget((ui.target ?? ui.speed) + d * range().step); }
+    if (d) { e.preventDefault(); setTarget(stepSpeed(ui.target ?? ui.speed ?? range().min, d, unit, tm.range)); }
   });
 }
 
 // ---------- presets: tap to go, long-press to edit ----------
-const PRESET_KEY = 'openpad.presets';
-const DEFAULT_PRESETS = [1.5, 2.5, 3.7];
+const PRESET_KEY = 'openpad.presets.kmh';
+const DEFAULT_PRESETS = [1.5, 2.5, 3.7].map((mph) => Math.round(fromSpeed(mph, 'mph') * 100) / 100); // stored in km/h
 let presets = (() => {
   try {
     const p = JSON.parse(localStorage.getItem(PRESET_KEY));
@@ -163,7 +194,7 @@ function renderPresets(connected) {
   document.querySelectorAll('.preset').forEach((b) => {
     const v = presets[+b.dataset.i];
     b.textContent = fmtSpeed(v);
-    b.setAttribute('aria-label', `Walk at ${fmtSpeed(v)} km/h (hold to edit)`);
+    b.setAttribute('aria-label', `Walk at ${fmtSpeed(v)} ${speedLabel(unit)} (hold to edit)`);
     b.classList.toggle('on', running() && ui.target != null && Math.abs(ui.target - v) < 0.05);
     b.disabled = !connected;
   });
@@ -171,6 +202,7 @@ function renderPresets(connected) {
 
 async function goPreset(v) {
   buzz();
+  if (Date.now() < stopHoldUntil) return;
   if (running()) return setTarget(v, { now: true });
   ui.startedAt = Date.now();
   ui.target = clampSpeed(v, tm.range); ui.touchedAt = Date.now();
@@ -199,11 +231,12 @@ function openEditor(i) {
   editIndex = i; editValue = presets[i];
   $('e-num').textContent = i + 1;
   $('e-val').textContent = fmtSpeed(editValue);
+  $('e-unit').textContent = speedLabel(unit);
   $('sheet').showModal();
 }
 const nudgeEdit = (d) => {
   buzz();
-  editValue = clampSpeed(editValue + d * range().step, tm.range);
+  editValue = stepSpeed(editValue, d, unit, tm.range);
   $('e-val').textContent = fmtSpeed(editValue);
 };
 $('e-up').addEventListener('click', () => nudgeEdit(+1));
@@ -229,6 +262,14 @@ function applyTheme(t) {
 document.querySelectorAll('#theme-row [data-theme]').forEach((b) => b.addEventListener('click', () => {
   localStorage.setItem(THEME_KEY, b.dataset.theme); applyTheme(b.dataset.theme);
 }));
+function applyUnits(u) {
+  unit = u === 'kmh' ? 'kmh' : 'mph';
+  document.querySelectorAll('#unit-row [data-unit]').forEach((b) => b.classList.toggle('sel', b.dataset.unit === unit));
+}
+document.querySelectorAll('#unit-row [data-unit]').forEach((b) => b.addEventListener('click', () => {
+  localStorage.setItem('openpad.units', b.dataset.unit); applyUnits(b.dataset.unit); render(); renderSettings();
+}));
+applyUnits(unit);
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(localStorage.getItem(THEME_KEY)));
 applyTheme(localStorage.getItem(THEME_KEY));
 
@@ -238,7 +279,12 @@ tm.addEventListener('state', ({ detail: { state } }) => {
     $('banner').hidden = true;
     if (ui.view === 'connect') show('walk');
   } else if (state === 'disconnected') {
-    if (ui.speed > 0 && tm.wanted) $('banner').hidden = false;
+    if (ui.speed > 0 && tm.wanted) {
+      $('banner-title').textContent = 'Connection lost';
+      $('banner-text').textContent = 'The belt may still be moving. Use the remote or the treadmill’s button to stop it.';
+      $('banner-sub').hidden = false;
+      $('banner').hidden = false;
+    }
     if (!tm.wanted && ui.view === 'walk') show('connect');
   }
   render();
@@ -273,12 +319,8 @@ $('b-connect').addEventListener('click', async () => {
 
 $('b-main').addEventListener('click', async () => {
   buzz();
-  if (running()) {
-    ui.startedAt = 0; ui.touchedAt = 0;
-    render();
-    tm.stop().catch((e) => toast('Stop: ' + e.message));
-    return;
-  }
+  if (running()) return emergencyStop();
+  stopHoldUntil = 0;
   ui.startedAt = Date.now();
   render();
   try {
@@ -292,7 +334,7 @@ $('b-main').addEventListener('click', async () => {
 
 function nudge(dir) {
   buzz();
-  setTarget((ui.target ?? (ui.speed || range().min)) + dir * range().step);
+  setTarget(stepSpeed(ui.target ?? (ui.speed || range().min), dir, unit, tm.range));
 }
 $('b-up').addEventListener('click', () => nudge(+1));
 $('b-down').addEventListener('click', () => nudge(-1));
@@ -302,7 +344,7 @@ $('b-banner').addEventListener('click', () => ($('banner').hidden = true));
 async function renderHistory() {
   let sessions = [];
   try { sessions = await store.all(); } catch (e) { log.add('store.error', { msg: e.message }); }
-  const fmt = (t) => (t.count ? `${fmtKm(t.distance)} km · ${fmtTime(t.seconds)}` : '–');
+  const fmt = (t) => (t.count ? `${fmtDist(t.distance)} ${distLabel(unit)} · ${fmtTime(t.seconds)}` : '–');
   $('t-day').textContent = fmt(totals(sessions, startOfDay(Date.now())));
   $('t-week').textContent = fmt(totals(sessions, startOfWeek(Date.now())));
   $('empty').hidden = sessions.length > 0;
@@ -314,7 +356,7 @@ async function renderHistory() {
     when.className = 'when';
     when.textContent = new Date(s.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     const sub = document.createElement('small');
-    sub.textContent = `${fmtKm(s.distance)} km · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed)} km/h avg${s.energy != null ? ` · ${s.energy} kcal` : ''}`;
+    sub.textContent = `${fmtDist(s.distance)} ${distLabel(unit)} · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed)} ${speedLabel(unit)} avg${s.steps != null ? ` · ${s.steps.toLocaleString()} steps` : ''}${s.energy != null ? ` · ${s.energy} kcal` : ''}`;
     when.append(sub);
     const del = document.createElement('button');
     del.className = 'del'; del.textContent = '✕'; del.setAttribute('aria-label', 'Delete walk');
@@ -342,7 +384,7 @@ function renderSettings() {
   $('log-view').textContent = log.text() || '(empty)';
   const r = tm.range;
   $('dev-info').textContent = tm.state === 'connected'
-    ? `${tm.device?.name || 'Treadmill'}${r ? ` · ${fmtSpeed(r.min)}–${fmtSpeed(r.max)} km/h, step ${r.step}` : ''}`
+    ? `${tm.device?.name || 'Treadmill'}${r ? ` · ${fmtSpeed(r.min)}–${fmtSpeed(r.max)} ${speedLabel(unit)}` : ''}`
     : 'Not connected.';
   $('b-disconnect').disabled = tm.state === 'disconnected' && !tm.wanted;
 }

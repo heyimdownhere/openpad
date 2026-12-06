@@ -75,7 +75,11 @@ export class Treadmill extends EventTarget {
         if (this.range) { this.log.add('ble.range', this.range); this.emit('range', this.range); }
       }
       cp.addEventListener('characteristicvaluechanged', (e) => this.onResponse(e.target.value));
-      data.addEventListener('characteristicvaluechanged', (e) => this.emit('data', parseTreadmillData(e.target.value)));
+      data.addEventListener('characteristicvaluechanged', (e) => {
+        const now = Date.now();
+        if (!(now - (this.lastDataLog || 0) < 10_000)) { this.lastDataLog = now; this.log.add('ftms.data', { hex: toHex(e.target.value) }); }
+        this.emit('data', parseTreadmillData(e.target.value));
+      });
       status?.addEventListener('characteristicvaluechanged', (e) => this.onStatus(e.target.value));
       await cp.startNotifications();
       await data.startNotifications();
@@ -169,6 +173,34 @@ export class Treadmill extends EventTarget {
   }
 
   start() { return this.command(cmd.start()); }
-  stop() { return this.command(cmd.stop(), { urgent: true }); }
+
+  /**
+   * Stop the belt, trying every way FTMS allows until one is accepted.
+   * The C2S always refuses stop (08 01) with "not permitted", even with
+   * control, but accepts pause (08 02) and the belt halts. So pause goes
+   * first; the others remain as fallbacks for other firmware.
+   * Resolves with the method that worked; rejects only if all failed.
+   */
+  async stop() {
+    const attempts = [
+      ['pause', () => this.command(cmd.pause(), { urgent: true })],
+      ['stop', () => this.command(cmd.stop(), { urgent: true })],
+      ['control+pause', async () => { await this.command(cmd.requestControl(), { urgent: true }); return this.command(cmd.pause(), { urgent: true }); }],
+      ['control+stop', async () => { await this.command(cmd.requestControl(), { urgent: true }); return this.command(cmd.stop(), { urgent: true }); }],
+      ['bare-stop', () => this.command(Uint8Array.of(0x08), { urgent: true })],
+    ];
+    let last;
+    for (const [method, run] of attempts) {
+      try {
+        await run();
+        this.log.add('stop.ok', { method });
+        return method;
+      } catch (e) {
+        last = e;
+        this.log.add('stop.fail', { method, msg: e.message });
+      }
+    }
+    throw last || new Error('stop failed');
+  }
   setSpeed(kmh) { return this.command(cmd.setSpeed(kmh, this.range)); }
 }

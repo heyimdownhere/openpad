@@ -74,10 +74,10 @@ button { font: inherit; color: inherit; }
 .hero { padding-top: 12px; }
 .speed { font-size: clamp(5.5rem, 31vw, 8rem); font-weight: 800; line-height: .9; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .unit { color: var(--dim); margin-top: 8px; font-size: 1.05rem; }
-.tiles { display: flex; flex-direction: column; gap: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .tile { background: var(--panel); border-radius: 16px; padding: 10px 14px; display: flex; flex-direction: column; }
 .tile span { color: var(--dim); font-size: .8rem; }
-.tile b { font-size: 1.75rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.tile b { font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 
 .rail { width: 96px; display: flex; flex-direction: column; gap: 8px; }
 .slider {

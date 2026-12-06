@@ -61,8 +61,10 @@ const FIELDS = [
   [10, (r, o) => { o.elapsed = r.u16(); }],
   [11, (r, o) => { o.remaining = r.u16(); }],
   [12, (r, o) => { o.force = r.s16(); o.power = r.s16(); }],
+  // Not in FTMS 1.0: KingSmith (C2S) reports a step count here.
+  [13, (r, o) => { o.steps = r.u24(); }],
 ];
-const SIZE = { 0: 2, 1: 2, 2: 3, 3: 4, 4: 4, 5: 1, 6: 1, 7: 5, 8: 1, 9: 1, 10: 2, 11: 2, 12: 4 };
+const SIZE = { 0: 2, 1: 2, 2: 3, 3: 4, 4: 4, 5: 1, 6: 1, 7: 5, 8: 1, 9: 1, 10: 2, 11: 2, 12: 4, 13: 3 };
 
 function reader(d, start = 0) {
   let i = start;

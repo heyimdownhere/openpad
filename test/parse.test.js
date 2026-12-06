@@ -76,3 +76,22 @@ test('speed is clamped to the device range and step', () => {
   assert.equal(clampSpeed(0.1 + 0.2, { min: 0, max: 6, step: 0.1 }), 0.3);
   assert.equal(toHex(cmd.setSpeed(12, r)), '02 58 02'); // never above max
 });
+
+// Real packets captured from the KingSmith WalkingPad C2S (KS-AP-C2S).
+test('C2S fixture: speed, distance, energy, elapsed and KingSmith step count (bit 13)', () => {
+  assert.deepEqual(parseTreadmillData(hex('84 24 fa 00 7c 06 00 74 00 00 00 00 64 0b 04 0e 00')),
+    { speed: 2.5, distance: 1660, energy: 116, energyPerHour: 0, energyPerMin: 0, elapsed: 2916, steps: 3588 });
+  const stopped = parseTreadmillData(hex('84 24 00 00 7c 06 00 74 00 00 00 00 67 0b 08 0e 00'));
+  assert.equal(stopped.speed, 0);
+  assert.equal(stopped.steps, 3592);
+});
+
+test('C2S fixture: speed range is 1.0–4.0 mph expressed in km/h', () => {
+  assert.deepEqual(parseSpeedRange(hex('a0 00 80 02 0a 00')), { min: 1.6, max: 6.4, step: 0.1 });
+});
+
+test('C2S fixture: stop refused, pause accepted', () => {
+  assert.equal(parseControlResponse(hex('80 08 05 01')).text, 'not permitted');
+  assert.equal(parseControlResponse(hex('80 08 01 02')).ok, true);
+  assert.deepEqual(parseStatus(hex('02 02')), { type: 'paused' });
+});

@@ -33,7 +33,7 @@ export class SessionTracker {
       if (!moving) return null;
       s = this.current = {
         start: t, lastTick: t, lastMoving: t, movingMs: 0, maxSpeed: 0,
-        dist: new Counter(), energy: new Counter(), integratedM: 0, hasDistance: false, hasEnergy: false,
+        dist: new Counter(), energy: new Counter(), steps: new Counter(), integratedM: 0, hasDistance: false, hasEnergy: false, hasSteps: false,
         lastSpeed: 0,
       };
     }
@@ -48,6 +48,7 @@ export class SessionTracker {
     if (moving) { s.lastMoving = t; s.maxSpeed = Math.max(s.maxSpeed, d.speed); }
     if (d.distance != null) { s.hasDistance = true; s.dist.push(d.distance); }
     if (d.energy != null) { s.hasEnergy = true; s.energy.push(d.energy); }
+    if (d.steps != null) { s.hasSteps = true; s.steps.push(d.steps); }
 
     if (!moving && t - s.lastMoving >= this.grace) return this.end();
     return this.summary();
@@ -70,6 +71,7 @@ export class SessionTracker {
       seconds,
       distance,
       energy: s.hasEnergy ? s.energy.total : null,
+      steps: s.hasSteps ? s.steps.total : null,
       avgSpeed: seconds ? Math.round((distance / seconds) * 3.6 * 100) / 100 : 0,
       maxSpeed: s.maxSpeed,
     };
