@@ -16,4 +16,4 @@ Mockups of the walk screen, all in mph (the C2S range is 1.0–4.0 mph).
 | E · `Thumb` | Everything in the bottom half for one thumb, Navy & amber theme |
 | F · `MixF` | A + goal strip under the header + C's big labelled stats |
 | G · `MixG` | C's time hero + D's goal card + A's rail |
-| H · `MixH` | A's rail + stacked big stats + goal ring pill in the header |
+| H · `MixH` | A's rail + stacked big stats + goal ring pill in the header. **Chosen** (with F's goal strip instead of the pill) and built into the Android app |

@@ -1,6 +1,6 @@
-// The walk screen (mockup 18): big live speed + tiles on the left, a
-// vertical speed rail on the right (thumb side), three presets and a huge
-// START/STOP at the bottom.
+// The walk screen (canvas board H with F's goal strip): today's step goal,
+// big stacked stats on the left, a speed rail with 0.5 mph marks on the
+// right (thumb side), three presets and a huge START/STOP at the bottom.
 package app.openpad.ui
 
 import android.view.HapticFeedbackConstants
@@ -59,6 +59,8 @@ import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.fmtDist
 import app.openpad.ftms.fmtSpeed
 import app.openpad.ftms.fmtTime
+import app.openpad.ftms.fromSpeed
+import app.openpad.ftms.railMarks
 import app.openpad.ftms.stepSpeed
 import java.text.NumberFormat
 
@@ -106,16 +108,11 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
             IconText("⚙", "Settings", a.settings)
         }
 
-        // main: left numbers, right rail
+        GoalStrip(ui.stepsToday, ui.stepGoal)
+
+        // main: stacked stats on the left, speed rail on the right (thumb side)
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.padding(top = 12.dp)) {
-                    Text(fmtSpeed(ui.speed, ui.unit), style = Numbers, fontSize = 104.sp, lineHeight = 96.sp, letterSpacing = (-3).sp, color = pal.text,
-                        modifier = Modifier.semantics { contentDescription = "Speed ${fmtSpeed(ui.speed, ui.unit)} ${ui.unit.speed}" })
-                    Text("${ui.unit.speed} · ${ui.stateText}", color = pal.dim, fontSize = 17.sp, modifier = Modifier.padding(top = 8.dp))
-                }
-                Tiles(ui)
-            }
+            Stats(ui, Modifier.weight(1f).fillMaxHeight())
             Column(Modifier.width(96.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PadButton("+", { a.nudge(+1) }, Modifier.fillMaxWidth(), enabled = canAdjust, height = 56.dp, fontSize = 28.sp, radius = 18.dp, label = "Faster")
                 SpeedRail(ui.target ?: ui.speed, ui.effectiveRange, ui.unit, canAdjust, a.setTarget, Modifier.weight(1f).fillMaxWidth())
@@ -145,34 +142,72 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
     }
 }
 
+/** Today's steps against the daily goal: a line of text over a thin bar. */
 @Composable
-private fun Tiles(ui: WalkUi) {
-    val s = ui.summary
-    val showKcal = s?.energy != null || ui.reading.energy != null
-    val showSteps = s?.steps != null || ui.reading.steps != null
-    val tiles = buildList {
-        add("Distance" to "${fmtDist(s?.distance, ui.unit)} ${ui.unit.dist}")
-        add("Time" to fmtTime(s?.seconds))
-        if (showKcal) add("Calories" to "${s?.energy ?: 0}")
-        if (showSteps) add("Steps" to NumberFormat.getIntegerInstance().format(s?.steps ?: 0))
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tiles.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { (label, value) -> Tile(label, value, Modifier.weight(1f)) }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
+private fun GoalStrip(steps: Int, goal: Int) {
+    val pal = LocalPal.current
+    val nf = NumberFormat.getIntegerInstance()
+    val f = if (goal > 0) (steps.toFloat() / goal).coerceIn(0f, 1f) else 0f
+    val pct = if (goal > 0) (steps * 100L / goal).toInt() else 0
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "${nf.format(steps)} of ${nf.format(goal)} steps today" }) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(nf.format(steps), style = Numbers, fontSize = 20.sp, color = pal.text)
+            Text(" / ${nf.format(goal)} steps today", color = pal.dim, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("$pct%", color = if (pct >= 100) pal.accent else pal.dim, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(pal.line)) {
+            Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(pal.accent))
         }
     }
 }
 
 @Composable
-private fun Tile(label: String, value: String, modifier: Modifier) {
+private fun Label(text: String) {
+    Text(text, color = LocalPal.current.dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+}
+
+@Composable
+private fun BigStat(label: String, value: String, size: Int, unit: String? = null, modifier: Modifier = Modifier) {
     val pal = LocalPal.current
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(pal.panel).padding(horizontal = 14.dp, vertical = 10.dp)
-        .semantics(mergeDescendants = true) {}) {
-        Text(label, color = pal.dim, fontSize = 13.sp)
-        Text(value, style = Numbers, fontSize = 22.sp, color = pal.text, maxLines = 1)
+    Column(modifier.semantics(mergeDescendants = true) {}) {
+        Label(label)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, style = Numbers, fontSize = size.sp, lineHeight = (size + 4).sp, color = pal.text, maxLines = 1)
+            if (unit != null) Text(" $unit", color = pal.dim, fontSize = 15.sp, modifier = Modifier.padding(bottom = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun Rule() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPal.current.line))
+}
+
+/** Speed, time and distance stacked large, steps and calories smaller underneath. */
+@Composable
+private fun Stats(ui: WalkUi, modifier: Modifier) {
+    val pal = LocalPal.current
+    val s = ui.summary
+    val showKcal = s?.energy != null || ui.reading.energy != null
+    val showSteps = s?.steps != null || ui.reading.steps != null
+    Column(modifier) {
+        Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {
+            Label("SPEED · ${ui.unit.speed.uppercase()} · ${ui.stateText.uppercase()}")
+            Text(fmtSpeed(ui.speed, ui.unit), style = Numbers, fontSize = 104.sp, lineHeight = 100.sp, letterSpacing = (-3).sp, color = pal.text,
+                modifier = Modifier.semantics { contentDescription = "Speed ${fmtSpeed(ui.speed, ui.unit)} ${ui.unit.speed}" })
+        }
+        Rule()
+        BigStat("TIME", fmtTime(s?.seconds), 48, modifier = Modifier.padding(vertical = 14.dp))
+        Rule()
+        BigStat("DISTANCE", fmtDist(s?.distance, ui.unit), 40, ui.unit.dist, Modifier.padding(vertical = 14.dp))
+        if (showSteps || showKcal) {
+            Rule()
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showSteps) BigStat("STEPS", NumberFormat.getIntegerInstance().format(s?.steps ?: 0), 26, modifier = Modifier.weight(1f))
+                if (showKcal) BigStat("KCAL", "${s?.energy ?: 0}", 26, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -183,6 +218,10 @@ private fun SpeedRail(value: Double, range: SpeedRange, unit: SpeedUnit, enabled
     val view = LocalView.current
     val change by rememberUpdatedState(onChange)
     val f = if (value > 0) ((value - range.min) / (range.max - range.min)).coerceIn(0.0, 1.0).toFloat() else 0f
+    val marks = remember(range, unit) { railMarks(range, unit) }
+    val marksKmh = remember(marks) { marks.map { fromSpeed(it, unit) } }
+    fun fracOf(kmh: Double) = ((kmh - range.min) / (range.max - range.min)).coerceIn(0.0, 1.0).toFloat()
+    fun yOf(kmh: Double, h: Float) = (1f - fracOf(kmh)) * h
 
     BoxWithConstraints(
         modifier
@@ -195,16 +234,18 @@ private fun SpeedRail(value: Double, range: SpeedRange, unit: SpeedUnit, enabled
                 progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), range.min.toFloat()..range.max.toFloat())
                 if (enabled) setProgress { onChange(it.toDouble()); true } else disabled()
             }
-            .pointerInput(enabled, range) {
+            .pointerInput(enabled, range, unit) {
                 if (!enabled) return@pointerInput
-                fun at(y: Float) {
-                    val frac = (1f - y / size.height).coerceIn(0f, 1f)
-                    change(range.min + frac * (range.max - range.min))
-                }
+                fun valueAt(y: Float) = range.min + (1f - y / size.height).coerceIn(0f, 1f) * (range.max - range.min)
+                fun at(y: Float) = change(valueAt(y))
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    at(down.position.y)
+                    // A tap close to a mark lands exactly on it (e.g. 2.5 mph, not 2.47).
+                    val snapPx = 16.dp.toPx()
+                    val mark = marksKmh.minByOrNull { kotlin.math.abs(yOf(it, size.height.toFloat()) - down.position.y) }
+                    if (mark != null && kotlin.math.abs(yOf(mark, size.height.toFloat()) - down.position.y) < snapPx) change(mark)
+                    else at(down.position.y)
                     while (true) {
                         val ev = awaitPointerEvent()
                         val c = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -216,12 +257,22 @@ private fun SpeedRail(value: Double, range: SpeedRange, unit: SpeedUnit, enabled
     ) {
         val h = maxHeight
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(f).background(pal.accent))
-        Box(Modifier.align(Alignment.BottomCenter).offset(y = -(h * f) + 4.dp).padding(horizontal = 12.dp).fillMaxWidth().height(8.dp)
+        Box(Modifier.align(Alignment.BottomStart).offset(x = 10.dp, y = -(h * f) + 4.dp).width(30.dp).height(8.dp)
             .clip(RoundedCornerShape(4.dp)).background(androidx.compose.ui.graphics.Color.White))
-        Text(fmtSpeed(range.max, unit), color = pal.dim, fontSize = 13.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
-        Text(fmtSpeed(if (value > 0) value else range.min, unit), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-            color = if (value > 0 && f > 0.06f) pal.onAccent else pal.dim,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+        // Marks every 0.5 mph (1 km/h): a number and a tick on the right edge.
+        marks.forEachIndexed { i, m ->
+            val mf = fracOf(marksKmh[i])
+            val onFill = value > 0 && mf <= f
+            val whole = kotlin.math.abs(m - Math.round(m)) < 1e-6
+            val c = if (onFill) pal.onAccent else pal.dim
+            val y = (h * (1f - mf)).coerceIn(12.dp, h - 12.dp) - 12.dp
+            Row(Modifier.align(Alignment.TopEnd).offset(y = y).height(24.dp).padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (whole) "%.0f".format(m) else "%.1f".format(m), color = c, fontSize = 13.sp,
+                    fontWeight = if (whole) FontWeight.Bold else FontWeight.Medium)
+                Box(Modifier.width(if (whole) 14.dp else 8.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(c))
+            }
+        }
     }
 }
 

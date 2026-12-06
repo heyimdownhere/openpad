@@ -16,6 +16,11 @@ class UnitsTest {
         assertEquals(1.5, distIn(1500, SpeedUnit.KMH), 0.0)
     }
 
+    @Test fun `rail marks every half mph across the C2S range`() {
+        assertEquals(listOf(1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0), railMarks(c2s, SpeedUnit.MPH))
+        assertEquals(listOf(2.0, 3.0, 4.0, 5.0, 6.0), railMarks(c2s, SpeedUnit.KMH))
+    }
+
     @Test fun `default mph presets land on the right displayed speeds`() {
         for (p in listOf(1.5, 2.5, 3.7)) assertEquals(p, mph1(clampSpeed(fromSpeed(p, SpeedUnit.MPH), c2s)), 0.0)
         assertEquals(listOf(2.41, 4.02, 5.95), app.openpad.data.DEFAULT_PRESETS)

@@ -15,6 +15,7 @@ import app.openpad.ble.Found
 import app.openpad.ble.Scanner
 import app.openpad.ble.Treadmill
 import app.openpad.data.DEFAULT_PRESETS
+import app.openpad.data.DEFAULT_STEP_GOAL
 import app.openpad.data.Prefs
 import app.openpad.data.SessionStore
 import app.openpad.data.ThemeChoice
@@ -29,7 +30,9 @@ import app.openpad.service.WalkService
 import app.openpad.session.Reading
 import app.openpad.session.Session
 import app.openpad.session.SessionTracker
+import app.openpad.session.startOfDay
 import app.openpad.session.toCsv
+import app.openpad.session.totals
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -66,6 +69,9 @@ data class WalkUi(
     val lastDeviceName: String? = null,
     val wanted: Boolean = false,
     val demo: Boolean = false,
+    /** Steps today: saved walks plus the one in progress. */
+    val stepsToday: Int = 0,
+    val stepGoal: Int = DEFAULT_STEP_GOAL,
 ) {
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
@@ -115,6 +121,7 @@ class Controller(private val app: Application) {
         scope.launch { tm.status.collect { onStatus(it) } }
         scope.launch { tm.range.collect { refresh() } }
         scope.launch { while (true) { delay(1000); tracker.tick(); refresh() } }
+        loadHistory()
         refresh()
     }
 
@@ -123,13 +130,16 @@ class Controller(private val app: Application) {
 
     fun refresh() {
         val r = running()
+        val active = tracker.summary()
+        // An active walk isn't in the history yet, so add its steps on top.
+        val stepsToday = totals(_history.value, startOfDay(now())).steps + (active?.steps ?: 0)
         _ui.value = WalkUi(
             conn = tm.state.value,
             deviceName = tm.deviceName ?: prefs.lastName,
             speed = speed,
             target = target,
             reading = reading,
-            summary = tracker.summary() ?: lastSummary,
+            summary = active ?: lastSummary,
             running = r,
             sessionActive = tracker.active,
             stateText = when {
@@ -148,6 +158,8 @@ class Controller(private val app: Application) {
             lastDeviceName = prefs.lastName,
             wanted = tm.wanted,
             demo = tm.demo,
+            stepsToday = stepsToday,
+            stepGoal = prefs.stepGoal,
         )
     }
 
@@ -324,6 +336,7 @@ class Controller(private val app: Application) {
     // ---------- settings ----------
     fun setUnit(u: SpeedUnit) { prefs.unit = u; refresh() }
     fun setTheme(t: ThemeChoice) { prefs.theme = t; refresh() }
+    fun setStepGoal(g: Int) { prefs.stepGoal = g; refresh() }
 
     fun setListenPrivate(on: Boolean) {
         prefs.listenPrivate = on

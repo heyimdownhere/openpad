@@ -51,6 +51,8 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", n
     }
 }
 
+const val DEFAULT_STEP_GOAL = 8000
+
 enum class ThemeChoice { AUTO, OLED, NAVY }
 
 /** The default presets: 1.5 / 2.5 / 3.7 mph, stored in km/h. */
@@ -71,6 +73,11 @@ class Prefs(context: Context) {
         get() = p.getString("presets.kmh", null)?.split(',')?.mapNotNull { it.toDoubleOrNull() }
             ?.takeIf { l -> l.size == 3 && l.all { it > 0 && it < 20 } } ?: DEFAULT_PRESETS
         set(v) = p.edit().putString("presets.kmh", v.joinToString(",")).apply()
+
+    /** Daily step goal shown on the walk screen. */
+    var stepGoal: Int
+        get() = p.getInt("stepGoal", DEFAULT_STEP_GOAL).takeIf { it in 1000..50000 } ?: DEFAULT_STEP_GOAL
+        set(v) = p.edit().putInt("stepGoal", v).apply()
 
     var listenPrivate: Boolean
         get() = p.getBoolean("listenPrivate", false)

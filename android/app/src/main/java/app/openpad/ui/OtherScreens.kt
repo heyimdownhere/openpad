@@ -180,6 +180,7 @@ class SettingsActions(
     val back: () -> Unit,
     val unit: (SpeedUnit) -> Unit,
     val theme: (ThemeChoice) -> Unit,
+    val stepGoal: (Int) -> Unit,
     val copyLog: () -> Unit,
     val saveLog: () -> Unit,
     val clearLog: () -> Unit,
@@ -201,6 +202,9 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
 
         Section("Theme")
         Choices(listOf(ThemeChoice.AUTO to "Auto", ThemeChoice.OLED to "OLED", ThemeChoice.NAVY to "Navy"), ui.theme, a.theme)
+
+        Section("Daily step goal")
+        Choices(listOf(5000, 8000, 10000, 12000).map { it to NumberFormat.getIntegerInstance().format(it) }, ui.stepGoal, a.stepGoal)
 
         Section("Treadmill")
         Hint(when {

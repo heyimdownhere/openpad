@@ -22,6 +22,19 @@ fun fmtTime(seconds: Int?): String {
 }
 
 /**
+ * Speeds to mark on the speed rail, in the display unit: every 0.5 mph or every
+ * 1 km/h that falls inside the treadmill's range (1, 1.5 … 4 mph on a C2S).
+ */
+fun railMarks(range: SpeedRange, u: SpeedUnit): List<Double> {
+    val every = if (u == SpeedUnit.MPH) 0.5 else 1.0
+    // Allow half a display step of slack: the C2S tops out at 6.4 km/h, which shows as 4.0 mph.
+    val lo = speedIn(range.min, u) - 0.05
+    val hi = speedIn(range.max, u) + 0.05
+    var v = kotlin.math.ceil(lo / every) * every
+    return buildList { while (v <= hi) { add(Math.round(v * 10) / 10.0); v += every } }
+}
+
+/**
  * One step up/down in the user's unit (0.1 mph or 0.1 km/h), snapped to what
  * the treadmill accepts. Always moves at least one device step so repeated
  * taps never get stuck on a rounding boundary.
