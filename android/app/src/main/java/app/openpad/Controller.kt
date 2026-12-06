@@ -65,6 +65,7 @@ data class WalkUi(
     val hasLastDevice: Boolean = false,
     val lastDeviceName: String? = null,
     val wanted: Boolean = false,
+    val demo: Boolean = false,
 ) {
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
@@ -94,9 +95,11 @@ class Controller(private val app: Application) {
     private var lastSummary: Session? = null
     private var alarm: Alarm? = null
     private var debounce: Job? = null
+    private var sessionIsDemo = false
 
     private val tracker = SessionTracker(onEnd = { s ->
         lastSummary = s
+        if (sessionIsDemo) { log.add("session.demo"); return@SessionTracker }
         log.add("session.saved")
         scope.launch(Dispatchers.IO) {
             runCatching { store.add(s) }.onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
@@ -144,6 +147,7 @@ class Controller(private val app: Application) {
             hasLastDevice = prefs.lastAddress != null,
             lastDeviceName = prefs.lastName,
             wanted = tm.wanted,
+            demo = tm.demo,
         )
     }
 
@@ -159,7 +163,7 @@ class Controller(private val app: Application) {
             }
             Conn.CONNECTING -> {}
         }
-        if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; tracker.end() }
+        if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); tracker.end() }
         refresh()
     }
 
@@ -174,7 +178,7 @@ class Controller(private val app: Application) {
         }
         val before = tracker.active
         tracker.update(reading)
-        if (!before && tracker.active) lastSummary = null
+        if (!before && tracker.active) { lastSummary = null; sessionIsDemo = tm.demo }
         refresh()
     }
 
@@ -211,6 +215,15 @@ class Controller(private val app: Application) {
     fun disconnect() {
         tm.disconnect()
         refresh()
+    }
+
+    /** Try the app without a treadmill: a simulated C2S. Walks aren't saved. */
+    fun startDemo() {
+        scanner.stop()
+        speed = 0.0; target = null; reading = Reading(); lastSummary = null; alarm = null
+        tm.startDemo()
+        refresh()
+        startService()
     }
 
     fun forgetDevice() {
@@ -323,6 +336,7 @@ class Controller(private val app: Application) {
     /** Experimental, belt stopped only: one read of KingSmith property 5 (error code). */
     fun readErrorCode() {
         if (!_ui.value.connected) return toast("Not connected")
+        if (tm.demo) return toast("Not available in demo mode")
         if (running() || speed > 0) return toast("Stop the belt first")
         scope.launch {
             try {

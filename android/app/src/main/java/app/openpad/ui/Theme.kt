@@ -3,6 +3,7 @@
 package app.openpad.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -47,7 +48,8 @@ fun OpenPadTheme(pal: Pal, content: @Composable () -> Unit) {
         surfaceContainerLow = pal.panel2, surfaceContainerHigh = pal.panel2,
         error = pal.stop,
     )
-    CompositionLocalProvider(LocalPal provides pal) {
-        MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        // Default text color for anything not inside a Surface (otherwise black on black).
+        CompositionLocalProvider(LocalPal provides pal, LocalContentColor provides pal.text, content = content)
     }
 }

@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
                             onConnectLast = { withBluetooth { c.connectLast() } },
                             onScan = { withBluetooth { c.scanner.start() } },
                             onPick = c::connect,
+                            onDemo = c::startDemo,
                             onHistory = { page = Page.HISTORY },
                             onSettings = { page = Page.SETTINGS })
                     }

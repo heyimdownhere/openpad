@@ -108,6 +108,15 @@ local debug key. That's fine for a personal sideloaded app, but keep the same PC
 2. Close KS Fit first; the treadmill accepts one connection at a time.
 3. Tap **KS-AP-C2S**. Next time, the app reconnects on launch.
 
+## Demo mode
+
+On the Connect screen, **Try the demo** runs the full app against a simulated
+C2S, with no treadmill needed. It goes through the real Control Point code, and
+the simulator answers like the C2S: 1.0–4.0 mph, the belt ramps about 0.3 mph
+per second, stop (`08 01`) is refused and pause (`08 02`) is accepted. STOP,
+presets, the rail and the lock-screen notification all behave as they would
+for real. Demo walks are never saved to History. Tap **Exit** in the header to leave.
+
 ## Not yet (ideas)
 
 - Health Connect export (opt-in; stays on the phone, but shares with other apps).

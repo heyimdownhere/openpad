@@ -94,6 +94,10 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
                 },
                 color = pal.dim, fontSize = 15.sp,
             )
+            if (ui.demo) {
+                Text("  DEMO", color = pal.warn, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Exit", color = pal.accent) }
+            }
             if (!ui.connected && !ui.running) {
                 androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Cancel", color = pal.accent) }
             }

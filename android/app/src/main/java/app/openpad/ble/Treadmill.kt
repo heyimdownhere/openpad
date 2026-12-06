@@ -85,6 +85,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     val bluetoothOn get() = manager?.adapter?.isEnabled == true
 
     fun connect(address: String, name: String?) {
+        if (demo) stopDemo()
         val adapter = manager?.adapter ?: return log.add("ble.error", "during" to "connect", "msg" to "no adapter")
         val dev = runCatching { adapter.getRemoteDevice(address) }.getOrNull()
             ?: return log.add("ble.error", "during" to "connect", "msg" to "bad address")
@@ -108,6 +109,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     }
 
     fun disconnect() {
+        if (demo) return stopDemo()
         wanted = false
         retryJob?.cancel()
         val g = gatt
@@ -276,6 +278,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     }
 
     private suspend fun writeChar(u: UUID, bytes: ByteArray) {
+        if (demo) return demoWrite(u, bytes)
         val g = gatt ?: throw IOException("not connected")
         val c = chars[u] ?: throw IOException("not connected")
         gattQueue.run { g.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS }
@@ -284,6 +287,82 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     suspend fun start() = cp.command(Cmd.start())
     suspend fun setSpeed(kmh: Double) = cp.command(Cmd.setSpeed(kmh, _range.value))
     suspend fun stop(): String = cp.stop()
+
+    // ---------------- Demo mode ----------------
+    // A simulated C2S, driven through the same ControlPoint code as the real
+    // one. It answers like the real treadmill: 1.6–6.4 km/h, stop (08 01)
+    // refused, pause (08 02) accepted, belt ramps instead of jumping.
+
+    @Volatile var demo = false
+        private set
+    private var demoJob: Job? = null
+    private var demoTarget = 0.0
+    private var demoSpeed = 0.0
+    private var demoMeters = 0.0
+    private var demoKcal = 0.0
+    private var demoSteps = 0.0
+    private var demoSeconds = 0
+
+    fun startDemo() {
+        if (gatt != null) { wanted = false; retryJob?.cancel(); gatt?.disconnect() }
+        demo = true
+        wanted = true
+        deviceName = "Demo treadmill"
+        demoTarget = 0.0; demoSpeed = 0.0; demoMeters = 0.0; demoKcal = 0.0; demoSteps = 0.0; demoSeconds = 0
+        _range.value = SpeedRange(1.6, 6.4, 0.1)
+        _state.value = Conn.CONNECTED
+        log.add("demo.start")
+        demoJob?.cancel()
+        demoJob = scope.launch {
+            while (true) {
+                delay(1000)
+                // Belt ramps ~0.5 km/h per second, like the real one.
+                val diff = demoTarget - demoSpeed
+                demoSpeed = if (kotlin.math.abs(diff) <= 0.5) demoTarget else demoSpeed + 0.5 * kotlin.math.sign(diff)
+                if (demoSpeed > 0) {
+                    demoSeconds++
+                    demoMeters += demoSpeed / 3.6
+                    demoKcal += demoSpeed * 0.015
+                    demoSteps += 1.0 + demoSpeed * 0.2
+                }
+                _data.tryEmit(TreadmillData(
+                    speed = app.openpad.ftms.round2(demoSpeed), distance = demoMeters.toInt(), energy = demoKcal.toInt(),
+                    elapsed = demoSeconds, steps = demoSteps.toInt(),
+                ))
+            }
+        }
+    }
+
+    fun stopDemo() {
+        demoJob?.cancel()
+        demo = false
+        wanted = false
+        deviceName = null
+        _range.value = null
+        cp.failPending("demo ended")
+        _state.value = Conn.DISCONNECTED
+        log.add("demo.stop")
+    }
+
+    private fun demoWrite(u: UUID, bytes: ByteArray) {
+        if (u != Uuids.CONTROL_POINT) throw IOException("not available in demo")
+        val op = bytes[0].toInt() and 0xff
+        val r = _range.value ?: SpeedRange.DEFAULT
+        val result = when (op) {
+            0x00 -> 1
+            0x07 -> { if (demoTarget == 0.0) demoTarget = r.min; _status.tryEmit(Status.Started); 1 }
+            0x02 -> if (bytes.size >= 3) {
+                demoTarget = app.openpad.ftms.clampSpeed((((bytes[1].toInt() and 0xff) or ((bytes[2].toInt() and 0xff) shl 8)) / 100.0), r); 1
+            } else 3
+            0x08 -> when (bytes.getOrNull(1)?.toInt()) {
+                2 -> { demoTarget = 0.0; demoSpeed = 0.0; _status.tryEmit(Status.Paused); 1 } // pause: accepted, belt stops
+                1 -> 5 // stop: refused, exactly like the C2S
+                else -> 2
+            }
+            else -> 2
+        }
+        scope.launch { delay(40); cp.onResponse(byteArrayOf(0x80.toByte(), op.toByte(), result.toByte())) }
+    }
 
     val supplementAvailable get() = Uuids.KS_WRITE in chars && Uuids.KS_NOTIFY in chars
 

@@ -92,7 +92,9 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 - [x] History (SQLite) with today/week totals, delete, CSV export via the system file picker
 - [x] Settings: units, theme (Auto / OLED / Navy), log Copy / Save / Clear, Developer tools
 - [x] No backups (`allowBackup=false`, extraction rules exclude everything)
-- [ ] Install on the phone and run the manual checklist: connect, start, presets, rail, lock-screen STOP, remote stop, walk out of range, reconnect
+- [x] Demo mode: simulated C2S (real STOP path, walks not saved); verified on the phone
+- [x] Installed on the phone (release build); fixed invisible default text colour
+- [ ] Run the manual checklist on the real treadmill: connect, start, presets, rail, lock-screen STOP, remote stop, walk out of range, reconnect
 - [ ] Health Connect export (opt-in), maybe later
 
 ## Research: device health (see docs/private-channel.md)

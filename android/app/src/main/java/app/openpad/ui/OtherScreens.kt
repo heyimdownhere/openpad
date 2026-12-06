@@ -79,7 +79,7 @@ private fun Hint(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun ConnectScreen(
     ui: WalkUi, scanning: Boolean, found: List<Found>,
-    onConnectLast: () -> Unit, onScan: () -> Unit, onPick: (Found) -> Unit,
+    onConnectLast: () -> Unit, onScan: () -> Unit, onPick: (Found) -> Unit, onDemo: () -> Unit,
     onHistory: () -> Unit, onSettings: () -> Unit,
 ) {
     val pal = LocalPal.current
@@ -108,6 +108,7 @@ fun ConnectScreen(
             if (found.isEmpty()) Hint("Make sure the treadmill is on and KS Fit is closed.", Modifier.padding(top = 8.dp))
         }
         Hint("Close KS Fit first: the treadmill accepts one connection at a time.", Modifier.padding(top = 16.dp))
+        TextButton(onClick = onDemo, modifier = Modifier.padding(top = 12.dp)) { Text("Try the demo (no treadmill needed)", color = pal.accent) }
         Spacer(Modifier.weight(1f))
         Row {
             TextButton(onClick = onHistory) { Text("History", color = pal.dim) }
@@ -203,6 +204,7 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
 
         Section("Treadmill")
         Hint(when {
+            ui.demo -> "Demo mode: a simulated C2S. Walks aren't saved."
             ui.connected -> "${ui.deviceName ?: "Treadmill"}" + (ui.range?.let { " · ${fmtSpeed(it.min, ui.unit)}–${fmtSpeed(it.max, ui.unit)} ${ui.unit.speed}" } ?: "")
             ui.hasLastDevice -> "${ui.lastDeviceName ?: "Treadmill"} (not connected)"
             else -> "No treadmill saved."
