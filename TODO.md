@@ -85,7 +85,8 @@ Protocol details: [docs/how-it-works.md](docs/how-it-works.md).
 ## Research: device health (see docs/private-channel.md)
 - [x] Listen-only logging of KingSmith's private channel + device info (Settings → Developer)
 - [ ] Run a listen session on the C2S and record what arrives
-- [ ] Recover the private packet format from KS Fit's Flutter code
+- [x] Recover the private packet format from KS Fit's Flutter code (property IDs, command groups, checksum)
+- [ ] Verify a single read of property 5 (errCode) on the device, belt stopped
 - [ ] If voltage / current / error codes / total run time are readable without writes, show them in Settings
 
 ## Not in the MVP (later)

@@ -64,8 +64,70 @@ What we learn:
 - **Packets arrive:** compare them across speeds. Fields that scale with speed
   or load are candidates for current and voltage.
 
-## Static analysis of KS Fit (Flutter)
+## Static analysis of KS Fit (Flutter): findings
 
-KS Fit's app logic is compiled Dart (`lib/arm64-v8a/libapp.so`). The plan is to
-recover class and function names with a Dart AOT decompiler, then find the code
-that builds and parses packets for the private channel. Findings will go here.
+KS Fit 6.6.5 is built with Flutter / Dart 3.11.1. We recovered class, function
+and enum names from `libapp.so` with [blutter](https://github.com/worawit/blutter).
+Only protocol facts are recorded here; no KS Fit code is copied into OpenPad.
+
+### 1. KS Fit never uses the C2S's private GATT services
+
+None of the private UUIDs (`eed6d5cc…`, `2fb6a5aa…`, `e73e0001…`) appear
+anywhere in the app. They are probably the Bluetooth chip vendor's own services
+(firmware update or factory test), not a data channel. The listen-only mode
+above may still show whether they send anything, but don't expect motor data
+there.
+
+### 2. KingSmith extends FTMS with "supplement" commands
+
+The C2S code path is `WilinkDevice` with `FTMSSupplement`. Commands are byte
+lists that end in an 8-bit checksum (sum of all bytes & 0xFF, from
+`wrapSupplementCmd`), and they start with a group byte:
+
+| Group | Functions | Shape (tentative) |
+|---|---|---|
+| `0xE4` | `readPropertyById`, `propertyList`, `setPropertyList`, `setLongPropertyById` | read: `E4 00 02 <id> <sum>`; set long: `E4 … 04 …` |
+| `0xE2` | `systemInfo`, `unlockCmd` | system info: `E2 … 02 10 …`; unlock uses a random key |
+| `0xEA` | `getActionList`, `excVoidAction`, `excUint16Action` | runs device actions; void `EA … 02 02`, uint16 `EA … 04 06 …` |
+
+The transport is almost certainly the standard FTMS control point (`0x2AD9`),
+using opcodes outside the FTMS range, with replies as indications. That is the
+same characteristic OpenPad already uses. **Unverified:** the exact byte order
+of the middle fields needs one device test.
+
+### 3. Property IDs (`FTMSPropertyType`)
+
+| ID | Name | ID | Name |
+|---|---|---|---|
+| 1 | unit | 8 | otherSwitch |
+| 2 | autoStop | 9 | **readOnly** (bundle of read-only values) |
+| 3 | realTimePace | 10 | modeStatus |
+| 4 | **motorVersion** | 11 | maxSpeed |
+| 5 | **errCode** | 12 | zoneTime |
+| 6 | childLock | 13 | lightColor |
+| 7 | maxLimitSpeed | 200 | customProgram |
+
+### 4. Voltage, current and temperature
+
+- `voltage` and `electricCurrent` exist, but only in KingSmith's **older
+  key-value protocol** (header `0x81`, the `FE00` service on earlier
+  WalkingPads; fields include `noloadStop`, `startupSpeed`, `sensitivity`).
+  **The C2S doesn't expose `FE00`**, so these are likely unavailable on it,
+  unless they're part of property 9 (`readOnly`).
+- **There is no temperature field** in any protocol in the app.
+
+### What this means for OpenPad
+
+Realistic device-health data on the C2S:
+
+| Data | How | Risk |
+|---|---|---|
+| Error code | read property 5 | Low (read) |
+| Motor firmware version | read property 4 | Low (read) |
+| Possibly more (run time, current) | read property 9 and decode | Low (read), format unknown |
+| Motor temperature | not available | n/a |
+
+Next step: one supervised test that sends a single **read** of property 5
+(`errCode`) to the control point and logs the reply, with the belt stopped.
+OpenPad must never send set or action commands (`E4` set, `E2` unlock, `EA`) to
+a motor controller without fully understanding them.
