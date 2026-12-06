@@ -50,8 +50,13 @@ Bluetooth services) from KS Fit sessions. We read it with
 | `0x1801` | Generic Attribute | no |
 | `0x180A` | Device Information (model, firmware, manufacturer) | read once, for display |
 | **`0x1826`** | **Fitness Machine Service (FTMS)** | **yes: this is everything we need** |
-| `e73e0001-ef1b-4e74-8291-2e4f3164f3b5` | KingSmith private (one read-only value) | no |
-| `eed6d5cc-c3b2-4d7b-8c6b-7acbf7965bb6` | KingSmith private channel (write + notify) | no (fallback only, see §6) |
+| `24e2521c-f63b-48ed-85be-c5330a00fdf7` | KingSmith "FTMS supplement" (`…0b00` notify, `…0d00` write) | listen-only, plus one experimental read ([private-channel.md](private-channel.md)) |
+| `5833ff01-9b8b-5191-6142-22a4536ef123` | Unknown, probably the Bluetooth chip vendor's | listen-only |
+
+> **Correction (2026-12-05):** an earlier version of this table listed
+> `e73e0001…` and `eed6d5cc…` as the C2S's private services. Those came from
+> a *different* device in the phone's GATT cache. The C2S's own table is the
+> one above.
 
 ### FTMS characteristics on the C2S
 
@@ -200,24 +205,27 @@ app.
     Pages, Cloudflare Pages or your own Tailscale node. There are no secrets in
     the code.
 
-A native Android app (Kotlin) remains an option later, if we want Health
-Connect sync or background operation with the screen off.
+**Update:** the everyday app is now native Android (Kotlin), for screen-off
+operation and lock-screen STOP. The web app stays as a quick testing tool.
+See [android.md](android.md).
 
 ### Structure
 
 ```
 openpad/
-├── index.html          UI: big START / STOP, speed +/-, live stats
-├── js/ftms.js          Bluetooth layer: connect, subscribe, encode commands
-├── js/parse.js         Pure functions: decode Treadmill Data / status / responses
-├── js/store.js         IndexedDB session history + CSV export
-├── manifest.json       PWA manifest (home-screen icon, standalone mode)
-├── test/parse.test.js  Unit tests for parsers using captured byte samples
-└── docs/how-it-works.md
+├── android/            Native app (everyday use), see docs/android.md
+├── web/                Web Bluetooth app (quick testing)
+│   ├── index.html      UI: big START / STOP, speed rail, presets, live stats
+│   ├── js/ftms.js      Bluetooth layer: connect, subscribe, encode commands
+│   ├── js/parse.js     Pure functions: decode Treadmill Data / status / responses
+│   ├── js/store.js     IndexedDB session history + CSV export
+│   └── test/           Node unit tests using captured byte samples
+└── docs/
 ```
 
-Keeping `parse.js` free of Bluetooth code means we can unit-test it on the
-computer with real byte captures, without the treadmill.
+Both apps keep the protocol code free of Bluetooth calls (`parse.js`,
+`Ftms.kt`), so it is unit-tested on the computer with real byte captures,
+without the treadmill.
 
 ### Connection flow
 
@@ -239,15 +247,29 @@ computer with real byte captures, without the treadmill.
 
 - **A lost connection does not stop the belt.** Keep the physical remote
   nearby. The app shows a full-screen "DISCONNECTED: use the remote" banner.
-- STOP is the largest button on screen and always enabled while connected. It
-  sends `08 01` even if the app thinks the belt is already stopped.
+- STOP is the largest button on screen and always enabled while connected.
+  **The C2S refuses FTMS stop (`08 01`) with "not permitted"**, so STOP sends
+  pause (`08 02`) first, which the C2S accepts, then falls back through stop,
+  control + pause, control + stop and bare `08`. If every one is refused, a
+  full-screen alarm tells you to use the remote. STOP also cancels any queued
+  speed change and blocks new ones for 5 s.
 - The app never sends a speed above the treadmill's reported maximum, and it
   starts at the minimum speed.
 - No commands are sent automatically on connect, apart from Request Control.
 
 ---
 
-## 7. Open questions to verify on the device
+## 7. Open questions to verify on the device (answered)
+
+Answers from testing on the C2S (December 2026):
+
+1. **Start `07` works**; no private channel or mode change needed.
+2. Speed range is **1.6–6.4 km/h (1.0–4.0 mph)**, step 0.1.
+3. Data includes speed, distance, energy, elapsed time and a **step count**
+   in flag bit 13 (a KingSmith extension).
+4. **Stop `08 01` is refused; pause `08 02` works** (see §6).
+
+Original notes:
 
 Tools: **nRF Connect** (free Android app) lets us poke the treadmill by hand
 before writing code. Force-stop KS Fit first.
@@ -270,14 +292,17 @@ log*, open it in Wireshark, and replicate only the minimal commands needed.
 1. **v0.1:** Connect, live stats, start/stop, speed control. Verify on the C2S.
 2. **v0.2:** Session history (IndexedDB), daily totals, CSV export.
 3. **v0.3:** Installable PWA (manifest, icon, offline cache), hosted over HTTPS.
-4. **Later, optional:** native Android wrapper for Health Connect sync, and
-   simple programmes (intervals, step goals).
+4. **v0.2 native:** Android app with screen-off operation, lock-screen
+   controls and on-device history ([android.md](android.md)).
+5. **Later, optional:** Health Connect export, simple programmes (intervals,
+   step goals).
 
 ---
 
 ## 9. Legal note
 
 OpenPad implements a public Bluetooth SIG standard and contains no code or
-assets from KS Fit or KingSmith. It is for personal use with a device you
+assets from KS Fit or KingSmith. The few KingSmith-specific bytes it knows
+(see private-channel.md) are protocol facts, described in our own words. It is for personal use with a device you
 own. "KingSmith", "WalkingPad" and "KS Fit" are trademarks of their owners
 and are used here only to describe compatibility.

@@ -4,13 +4,14 @@ import { UUID, OP, cmd, toHex, parseTreadmillData, parseSpeedRange, parseControl
 
 const CMD_TIMEOUT = 3000;
 
-// KingSmith's private GATT service (seen on the C2S). Listen-only debug use:
-// OpenPad never writes to it. See docs/private-channel.md.
+// KingSmith's extra GATT services on the C2S (from the phone's GATT cache).
+// Listen-only debug use: the web app never writes to them.
+// See docs/private-channel.md.
 export const KS = {
-  service: 'eed6d5cc-c3b2-4d7b-8c6b-7acbf7965bb6',
-  channel: '2fb6a5aa-1219-4129-bc97-dd4df70613cd', // write-without-response + notify
-  infoService: 'e73e0001-ef1b-4e74-8291-2e4f3164f3b5',
-  info: 'e73e0002-ef1b-4e74-8291-2e4f3164f3b5', // read-only
+  service: '24e2521c-f63b-48ed-85be-c5330a00fdf7',  // "FTMS supplement"
+  notify: '24e2521c-f63b-48ed-85be-c5330b00fdf7',   // replies + events (notify)
+  vendor: '5833ff01-9b8b-5191-6142-22a4536ef123',   // unknown, probably chip vendor
+  vendorNotify: '5833ff03-9b8b-5191-6142-22a4536ef123',
 };
 const DEVICE_INFO = { service: 0x180a, model: 0x2a24, firmware: 0x2a26, hardware: 0x2a27, software: 0x2a28 };
 const BACKOFF = [1000, 2000, 4000, 8000, 15000];
@@ -45,7 +46,7 @@ export class Treadmill extends EventTarget {
   async pick() {
     const device = await navigator.bluetooth.requestDevice({
       filters: [{ services: [UUID.service] }, { namePrefix: 'KS-' }],
-      optionalServices: [UUID.service, KS.service, KS.infoService, DEVICE_INFO.service],
+      optionalServices: [UUID.service, KS.service, KS.vendor, DEVICE_INFO.service],
     });
     this.use(device);
     return this.connect();
@@ -122,24 +123,23 @@ export class Treadmill extends EventTarget {
       const v = c && await c.readValue().catch(() => null);
       if (v) this.log.add('dev.info', { field: name, text: dec.decode(v).replace(/[^ -~]/g, '') });
     }
-    const ksInfo = await server.getPrimaryService(KS.infoService).catch(() => null);
-    const ki = ksInfo && await ksInfo.getCharacteristic(KS.info).catch(() => null);
-    const kv = ki && await ki.readValue().catch(() => null);
-    if (kv) this.log.add('ks.info', { hex: toHex(kv) });
-
-    const svc = await server.getPrimaryService(KS.service).catch(() => null);
-    const ch = svc && await svc.getCharacteristic(KS.channel).catch(() => null);
-    if (!ch) { this.log.add('ks.unavailable', { why: 'service not exposed or permission missing; reconnect via Connect' }); return; }
-    let last = '', repeats = 0;
-    ch.addEventListener('characteristicvaluechanged', (e) => {
-      const hex = toHex(e.target.value);
-      // Collapse identical consecutive packets so the 500-entry log isn't flooded.
-      if (hex === last) { if (++repeats % 20) return; this.log.add('ks.rx.repeat', { count: repeats }); return; }
-      last = hex; repeats = 0;
-      this.log.add('ks.rx', { hex, len: e.target.value.byteLength });
-      this.emit('private', { hex });
-    });
-    await ch.startNotifications();
+    let n = 0;
+    for (const [svcId, chId, tag] of [[KS.service, KS.notify, 'ks.rx'], [KS.vendor, KS.vendorNotify, 'ks.vendor.rx']]) {
+      const svc = await server.getPrimaryService(svcId).catch(() => null);
+      const ch = svc && await svc.getCharacteristic(chId).catch(() => null);
+      if (!ch) { this.log.add('ks.unavailable', { which: tag }); continue; }
+      let last = '', repeats = 0;
+      ch.addEventListener('characteristicvaluechanged', (e) => {
+        const hex = toHex(e.target.value);
+        // Collapse identical consecutive packets so the 500-entry log isn't flooded.
+        if (hex === last) { if (++repeats % 20) return; this.log.add(tag + '.repeat', { count: repeats }); return; }
+        last = hex; repeats = 0;
+        this.log.add(tag, { hex, len: e.target.value.byteLength });
+        this.emit('private', { hex });
+      });
+      await ch.startNotifications().then(() => n++).catch((e) => this.log.add('ks.error', { which: tag, msg: e.message }));
+    }
+    if (!n) return;
     this.log.add('ks.listening');
   }
 

@@ -1,101 +1,75 @@
-# KingSmith private channel (listen-only research)
+# KingSmith extra services (research)
 
-The C2S exposes two GATT services beyond standard FTMS. KS Fit uses them for
-data that FTMS does not cover. Its code contains fields named `voltage`,
-`electricCurrent`, `errorCode` and `lastTotalTime`. We want those for device
-health: rising motor current at a constant speed is an early sign of a dry belt
-or a worn motor, and total run time tells us when the belt needs lubricating.
+Standard FTMS gives us speed, distance, energy, time and steps. For device
+health (error codes, motor current, run time) we need KingSmith's own
+extensions. This page records what we know, what is still unverified, and how
+OpenPad probes it safely.
+
+## Corrections (2026-12-05)
+
+Two things in the first version of this page were wrong:
+
+1. **Wrong services.** It said the C2S's private services were `eed6d5cc…` and
+   `e73e0001…`. Those belong to a *different* device in the phone's Bluetooth
+   cache; the two tables were merged by mistake. The C2S's real table is below.
+2. **Wrong group bytes.** It said supplement commands start with `0xE4`,
+   `0xE2` and `0xEA`. Those were Dart's *tagged* integers (value × 2) read
+   straight from the compiled code. The real bytes are half that: **`0x72`,
+   `0x71` and `0x75`**. The reply parser in KS Fit confirms this: it compares
+   untagged bytes against `0x71`…`0x75`.
+
+## The C2S's GATT table
+
+From the phone's GATT cache (`dumpsys bluetooth_manager`), the only cached
+device with FTMS:
 
 | Service | Characteristic | Properties | Notes |
 |---|---|---|---|
-| `eed6d5cc-c3b2-4d7b-8c6b-7acbf7965bb6` | `2fb6a5aa-1219-4129-bc97-dd4df70613cd` | write-without-response, notify | Main private channel |
-| `e73e0001-ef1b-4e74-8291-2e4f3164f3b5` | `e73e0002-ef1b-4e74-8291-2e4f3164f3b5` | read | Unknown, read once |
-| `0x180A` Device Information | model, firmware, hardware, software | read | Standard |
+| `0x1800`, `0x1801` | | | Generic Access / Attribute |
+| `0x180A` | model, firmware, hardware, software | read | Device Information (OpenPad never reads the serial number) |
+| **`0x1826`** | `0x2ACD`, `0x2AD9`, `0x2ADA`, … | | **FTMS: everything OpenPad needs** |
+| **`24e2521c-f63b-48ed-85be-c5330a00fdf7`** | `…c5330b00fdf7` | notify | **KingSmith "FTMS supplement": replies and events** |
+| | `…c5330d00fdf7` | write, write-without-response | **Supplement commands** |
+| `5833ff01-9b8b-5191-6142-22a4536ef123` | `5833ff02…` write, `5833ff03…` notify | | Unknown, probably the Bluetooth chip vendor's (OTA / factory) |
 
-## Why not just sniff KS Fit?
+KS Fit's code references exactly these supplement UUIDs (`…0b00`, `…0d00`,
+plus `…0e00` / `…0f00` for another model).
 
-We tried to capture KS Fit's traffic with Android's HCI snoop log (December
-2026, Galaxy S25 Ultra). It was not possible without root:
+## The supplement protocol (from KS Fit 6.6.5, Flutter)
 
-- `adb bugreport` does not include the snoop log on this Samsung firmware.
-- The `BTSNOOP_LOG_SUMMARY` in `dumpsys bluetooth_manager` holds only HCI
-  commands and events. ACL data, which carries the GATT traffic, is stripped.
-- The snoop log socket (TCP 8872) does not answer.
-- Samsung SysDump (`*#9900#` → Copy to sdcard) creates `log/bluetooth/` but
-  leaves it empty.
+Recovered with [blutter](https://github.com/worawit/blutter) from
+`libapp.so` (Dart 3.11.1). Only protocol facts are recorded here; no KS Fit
+code is copied. Classes: `WilinkDevice`, `FTMSSupplement`,
+`WilinkDeviceSupplementExt`.
 
-Other options are a hardware sniffer (nRF52840 dongle) or static analysis of
-KS Fit's Flutter code (in progress; see below).
+### Frame
 
-## Listen-only mode in OpenPad
+```
+[group] [0x00] [length] [payload …] [checksum]
+checksum = (sum of all previous bytes) & 0xFF
+```
 
-Settings → Developer → **Listen to private channel**. When this is on, the next
-connect will:
+The middle `0x00` and `length` are inferred from `readPropertyById`, which
+builds `[0x72, 0x00, 0x01, id]` and appends the checksum.
 
-1. Read Device Information (model, firmware, hardware, software revision) and log
-   it as `dev.info`. The serial number is deliberately **not** read.
-2. Read `e73e0002` once and log it as `ks.info` (hex).
-3. Subscribe to notifications on `2fb6a5aa` and log every packet as `ks.rx`
-   (hex and length). Identical consecutive packets are collapsed into
-   `ks.rx.repeat` counts so the 500-entry log isn't flooded.
+| Group | Meaning | KS Fit functions | Parser |
+|---|---|---|---|
+| `0x71` | System | `systemInfo`, `unlockCmd` | `_parseSystemInfo` |
+| `0x72` | Properties | `readPropertyById`, `propertyList`, `setPropertyList`, `setLongPropertyById` | `_parseProperties` |
+| `0x73` | Events (treadmill → phone) | | `_parseEvent` (event code `0x50` seen) |
+| `0x74` | OTA (firmware update) | `enterOTAMode`, `enterMotorOTAMode` | `_parseOTA` |
+| `0x75` | Actions | `getActionList`, `excVoidAction`, `excUint16Action` | `FtmsActionExecutor` |
 
-**OpenPad never writes to the private channel.** It only subscribes and reads.
-Sending unknown bytes to a motor controller could change settings or move the
-belt, so writes stay out of scope until the protocol is understood.
+### Unlock
 
-**Permissions:** Web Bluetooth grants access per service when you pick the
-device. After updating, tap **Connect** and choose the treadmill again; an
-automatic reconnect reuses the old permission, which doesn't include the
-private services. If they're missing, the log says `ks.unavailable`.
+KS Fit logs `"supplement read: 过滤解锁前的数据"` ("filtering data received
+before unlock"), so it ignores supplement replies until it has sent an unlock
+command. Unlock is `0x71 0x05 …` with a 4-byte value from `Random.nextInt`,
+so it doesn't look like a secret key. **We don't know whether the treadmill
+itself requires the unlock before it answers reads.** If the read below gets no
+reply, that's the likely reason.
 
-**Privacy:** the log still stays on the phone. Packets are stored as hex only,
-and log strings are capped at 120 characters (about 40 bytes).
-
-### Session plan
-
-1. Turn the switch on and tap Connect (pick the C2S again).
-2. Leave the belt stopped for 30 s. Does the treadmill send anything on its own?
-3. Start at the lowest speed for 1 minute, then change speed once.
-4. Stop. Copy the log from Settings.
-
-What we learn:
-- **Nothing arrives:** the treadmill only answers requests, so we need the
-  request format from static analysis.
-- **Packets arrive:** compare them across speeds. Fields that scale with speed
-  or load are candidates for current and voltage.
-
-## Static analysis of KS Fit (Flutter): findings
-
-KS Fit 6.6.5 is built with Flutter / Dart 3.11.1. We recovered class, function
-and enum names from `libapp.so` with [blutter](https://github.com/worawit/blutter).
-Only protocol facts are recorded here; no KS Fit code is copied into OpenPad.
-
-### 1. KS Fit never uses the C2S's private GATT services
-
-None of the private UUIDs (`eed6d5cc…`, `2fb6a5aa…`, `e73e0001…`) appear
-anywhere in the app. They are probably the Bluetooth chip vendor's own services
-(firmware update or factory test), not a data channel. The listen-only mode
-above may still show whether they send anything, but don't expect motor data
-there.
-
-### 2. KingSmith extends FTMS with "supplement" commands
-
-The C2S code path is `WilinkDevice` with `FTMSSupplement`. Commands are byte
-lists that end in an 8-bit checksum (sum of all bytes & 0xFF, from
-`wrapSupplementCmd`), and they start with a group byte:
-
-| Group | Functions | Shape (tentative) |
-|---|---|---|
-| `0xE4` | `readPropertyById`, `propertyList`, `setPropertyList`, `setLongPropertyById` | read: `E4 00 02 <id> <sum>`; set long: `E4 … 04 …` |
-| `0xE2` | `systemInfo`, `unlockCmd` | system info: `E2 … 02 10 …`; unlock uses a random key |
-| `0xEA` | `getActionList`, `excVoidAction`, `excUint16Action` | runs device actions; void `EA … 02 02`, uint16 `EA … 04 06 …` |
-
-The transport is almost certainly the standard FTMS control point (`0x2AD9`),
-using opcodes outside the FTMS range, with replies as indications. That is the
-same characteristic OpenPad already uses. **Unverified:** the exact byte order
-of the middle fields needs one device test.
-
-### 3. Property IDs (`FTMSPropertyType`)
+### Property IDs (`FTMSPropertyType`)
 
 | ID | Name | ID | Name |
 |---|---|---|---|
@@ -107,27 +81,60 @@ of the middle fields needs one device test.
 | 6 | childLock | 13 | lightColor |
 | 7 | maxLimitSpeed | 200 | customProgram |
 
-### 4. Voltage, current and temperature
+Read property 5 (error code): **`72 00 01 05 78`**.
 
-- `voltage` and `electricCurrent` exist, but only in KingSmith's **older
-  key-value protocol** (header `0x81`, the `FE00` service on earlier
-  WalkingPads; fields include `noloadStop`, `startupSpeed`, `sensitivity`).
-  **The C2S doesn't expose `FE00`**, so these are likely unavailable on it,
-  unless they're part of property 9 (`readOnly`).
+### Voltage, current and temperature
+
+- `voltage` and `electricCurrent` exist only in KingSmith's **older key-value
+  protocol** (header `0x81` on the `FE00` service of earlier WalkingPads). The
+  C2S doesn't expose `FE00`, so they're likely unavailable, unless they're part
+  of property 9 (`readOnly`).
 - **There is no temperature field** in any protocol in the app.
 
-### What this means for OpenPad
+## How OpenPad probes it (safely)
 
-Realistic device-health data on the C2S:
+**Rules:** OpenPad never sends set, unlock, OTA or action commands. The code
+can't even build them: `Supplement.readProperty()` accepts only IDs 4, 5 and 9,
+and that is enforced by a unit test.
 
-| Data | How | Risk |
-|---|---|---|
-| Error code | read property 5 | Low (read) |
-| Motor firmware version | read property 4 | Low (read) |
-| Possibly more (run time, current) | read property 9 and decode | Low (read), format unknown |
-| Motor temperature | not available | n/a |
+### 1. Listen-only (both apps)
 
-Next step: one supervised test that sends a single **read** of property 5
-(`errCode`) to the control point and logs the reply, with the belt stopped.
-OpenPad must never send set or action commands (`E4` set, `E2` unlock, `EA`) to
-a motor controller without fully understanding them.
+Settings → Developer → **Listen** on. On the next connect, OpenPad:
+
+1. Reads Device Information (model, firmware, hardware, software) → `dev.info`.
+2. Subscribes to supplement notify (`…0b00`) → `ks.rx`, and vendor notify
+   (`5833ff03`) → `ks.vendor.rx`. Identical consecutive packets are collapsed
+   into `.repeat` counts.
+
+It writes nothing. Web app: tap **Connect** and pick the treadmill again so
+Chrome grants the extra services.
+
+### 2. One read of the error code (native app only)
+
+Settings → Developer → **Read error code (experimental)**. It only works when
+connected with the belt stopped, and asks for confirmation. It sends
+`72 00 01 05 78` once to `…0d00`, waits 2 s for a `0x72` reply on `…0b00`, and
+logs `ks.reply` (with a checksum check) or `ks.noreply`.
+
+### Test plan
+
+1. Native app: turn **Listen** on, then connect.
+2. Belt stopped, 30 s: does anything arrive on `ks.rx` or `ks.vendor.rx`?
+3. Walk at the lowest speed for 1 minute and change speed once. Any `0x73` events?
+4. Stop the belt. Tap **Read error code** once.
+5. Settings → Copy log, and paste it into the next session.
+
+What we learn:
+- **A `72 …` reply:** decode the error code, then try 4 (motor version) and 9
+  (read-only bundle).
+- **No reply:** the treadmill probably wants the unlock first. Decide
+  separately whether that's worth sending.
+- **`73 50 …` events while walking:** these may carry the live values (current,
+  run time) without any request.
+
+## Why we couldn't just sniff KS Fit
+
+Android's HCI snoop log needs root on this Samsung (Galaxy S25 Ultra, December 2026):
+`adb bugreport` omits it, the `BTSNOOP_LOG_SUMMARY` in `dumpsys` has no ACL
+data, the snoop socket (TCP 8872) doesn't answer, and SysDump's copy leaves
+`log/bluetooth/` empty. A hardware sniffer (nRF52840 dongle) would work.
