@@ -7,15 +7,23 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Release signing key: keystore.properties in android/ (local, gitignored; the key
-// lives in ~/.android-keys). Release builds refuse to run without it, so a
-// release APK is never signed with the debug key.
-val releaseKey: Properties? = rootProject.file("keystore.properties").takeIf { it.exists() }
+// Signing: every app has its own release AND debug key (see the design repo's
+// publishing rules). Both come from keystore.properties in android/ (local,
+// gitignored; the keys live in ~/.android-keys, encrypted backups in
+// tower-configs). Builds that make an APK refuse to run without the key they
+// need: never the shared Android debug key.
+val keys: Properties? = rootProject.file("keystore.properties").takeIf { it.exists() }
     ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+val hasRelease = keys?.getProperty("storeFile") != null
+val hasDebug = keys?.getProperty("debug.storeFile") != null
 
 gradle.taskGraph.whenReady {
-    if (releaseKey == null && allTasks.any { it.project == project && it.name.contains("Release") })
-        throw GradleException("Release builds need android/keystore.properties (the OpenPad release key).")
+    val apk = Regex("^(assemble|package|install|bundle)(Debug|Release)$")
+    val mine = allTasks.filter { it.project == project && apk.matches(it.name) }
+    if (!hasRelease && mine.any { it.name.contains("Release") })
+        throw GradleException("Release builds need the OpenPad release key in android/keystore.properties.")
+    if (!hasDebug && mine.any { it.name.contains("Debug") })
+        throw GradleException("Debug builds need the OpenPad debug key (debug.* entries) in android/keystore.properties.")
 }
 
 android {
@@ -31,11 +39,17 @@ android {
     }
 
     signingConfigs {
-        if (releaseKey != null) create("release") {
-            storeFile = file(releaseKey.getProperty("storeFile"))
-            storePassword = releaseKey.getProperty("storePassword")
-            keyAlias = releaseKey.getProperty("keyAlias")
-            keyPassword = releaseKey.getProperty("keyPassword")
+        if (hasRelease) create("release") {
+            storeFile = file(keys!!.getProperty("storeFile"))
+            storePassword = keys.getProperty("storePassword")
+            keyAlias = keys.getProperty("keyAlias")
+            keyPassword = keys.getProperty("keyPassword")
+        }
+        if (hasDebug) getByName("debug") {
+            storeFile = file(keys!!.getProperty("debug.storeFile"))
+            storePassword = keys.getProperty("debug.storePassword")
+            keyAlias = keys.getProperty("debug.keyAlias")
+            keyPassword = keys.getProperty("debug.keyPassword")
         }
     }
 
