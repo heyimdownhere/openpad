@@ -106,8 +106,14 @@ Release builds are signed with the **OpenPad release key** (since 0.2.3):
 with an error instead of falling back to the debug key. An encrypted copy of both is in the private `tower-configs` repo under
 `android-keys/` (passphrase in the password manager). Back up both files:
 the phone only installs updates signed with the same key. Builds up to 0.2.2
-used the debug key, so moving to the release key needs one uninstall, which
-deletes the history on the phone.
+used the shared Android debug key. So release APKs are re-signed with key
+rotation (`android/sign-rotated.sh`, proof in `android/signing/`), which lets
+them install over those old builds and keep the history. Run it on every
+release APK before uploading:
+
+```sh
+cd android && ./gradlew assembleRelease && ./sign-rotated.sh OpenPad-x.y.z.apk
+```
 
 ## First run
 
