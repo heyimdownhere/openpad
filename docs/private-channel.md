@@ -168,3 +168,26 @@ have Settings → Developer → **Unlock + check auto mode**, which sends
 `Supplement.unlock`). If the reply is `71 80 00 …` (accepted), it reads
 modeStatus straight after. Set, OTA and action commands still can't be built.
 
+
+### 2026-12-07: unlock works, C2S reports no auto mode
+
+Same session, OpenPad Debug 0.2.3, belt stopped:
+
+```
+ks.tx  71 00 05 8d ba 43 32 53 85   unlock (r = 0x8d)
+ks.rx  71 80 00 f1                  accepted
+ks.tx  72 00 01 0a 7d               read modeStatus
+ks.rx  72 80 04 0a 00 00 00 00      id 10, errCode 0, value 0x0000
+ks.tx  72 00 01 05 78               read errCode
+ks.rx  72 80 04 05 00 00 00 fb      id 5, errCode 0, value 0 (no fault)
+```
+
+- **The unlock is required.** Without it the C2S ignores reads; after it,
+  replies arrive within ~100 ms.
+- The handshake and the reply layout match the KS Fit analysis byte for byte
+  (`72 80 len [id errCode lo hi] cs`).
+- **modeStatus = 0x0000:** mode manual, and every capability bit is clear,
+  including **autoSupport (bit 8) = 0**. The C2S (firmware V74.02.26) says it
+  has no auto mode, and KS Fit wouldn't offer it on this treadmill either. Don't
+  send the "set auto" command.
+- Error code 0: no fault stored.
