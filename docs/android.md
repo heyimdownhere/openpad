@@ -103,7 +103,8 @@ Release builds are signed with the **OpenPad release key** (since 0.2.3):
 `~/.android-keys/openpad-release.jks`, with its passwords in
 `~/.android-keys/openpad-release.properties`. Copy that file to
 `android/keystore.properties` (gitignored). Without it, release builds stop
-with an error instead of falling back to the debug key. Back up both files:
+with an error instead of falling back to the debug key. An encrypted copy of both is in the private `tower-configs` repo under
+`android-keys/` (passphrase in the password manager). Back up both files:
 the phone only installs updates signed with the same key. Builds up to 0.2.2
 used the debug key, so moving to the release key needs one uninstall, which
 deletes the history on the phone.
@@ -130,3 +131,11 @@ for real. Demo walks are never saved to History. Tap **Exit** in the header to l
 - Quick Settings tile / home-screen widget for STOP.
 - Volume keys as − / + while the app is open.
 - Interval programmes and step goals.
+
+## Debug build for local testing
+
+`./install.sh debug` builds **OpenPad Debug** (`app.openpad.debug`, version
+`x.y.z-debug`, debug key). It installs next to the real app with its own data,
+so testing never touches your walk history. Only one of the two can be
+connected to the treadmill at a time.
+

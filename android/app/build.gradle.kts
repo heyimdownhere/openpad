@@ -45,6 +45,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
+            manifestPlaceholders["appLabel"] = "OpenPad"
+        }
+        // Local test build: installs next to the real app (own package, data and icon label),
+        // signed with the debug key.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["appLabel"] = "OpenPad Debug"
         }
     }
 
