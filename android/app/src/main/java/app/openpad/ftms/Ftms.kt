@@ -219,23 +219,30 @@ object Supplement {
         return wrap(PROPERTY, 0x00, 0x01, id)
     }
 
+    /** One property from a read reply: errCode 0 = OK, anything else = the treadmill refused. */
+    data class Prop(val id: Int, val errCode: Int, val value: Int)
+
     /**
-     * The 16-bit value of property [id] in a reply, or null. KS Fit's parser
-     * suggests [0x72, ?, 0x80, …, id, lo, hi, …, checksum]; that layout is
-     * unverified, so this searches for the id after the header.
+     * Property [id] from a read reply, or null. Layout from KS Fit's
+     * `_parseProperties`: [0x72, 0x80 (read reply), len, then len/4 entries of
+     * (id, errCode, lo, hi), checksum]; value = lo | hi << 8.
      */
-    fun propertyValue(reply: ByteArray, id: Int): Int? {
+    fun propertyValue(reply: ByteArray, id: Int): Prop? {
         val b = reply.map { it.toInt() and 0xff }
-        if (b.size < 7 || b[0] != PROPERTY) return null
-        for (i in 3..b.size - 4) if (b[i] == id) return b[i + 1] or (b[i + 2] shl 8)
+        if (b.size < 3 || b[0] != PROPERTY || b[1] != 0x80) return null
+        for (n in 0 until b[2] / 4) {
+            val i = 3 + 4 * n
+            if (i + 3 >= b.size) break
+            if (b[i] == id) return Prop(id, b[i + 1], b[i + 2] or (b[i + 3] shl 8))
+        }
         return null
     }
 
     data class ModeStatus(val mode: String, val autoSupported: Boolean)
 
-    /** modeStatus (property 10): bits 5–7 = mode, bit 8 = auto mode supported. */
+    /** modeStatus (property 10): bits 5–7 = mode, bit 8 = auto mode supported (KS Fit `_setPropertyToBlueModel`). */
     fun modeStatus(v: Int) = ModeStatus(
-        mode = when ((v shr 5) and 7) { 0 -> "manual"; 1 -> "auto"; 2 -> "standby"; 3 -> "course"; 4 -> "program"; else -> "unknown" },
+        mode = when (((v and 0xff) shr 5) and 7) { 0 -> "manual"; 1 -> "auto"; 2 -> "standby"; 3 -> "course"; 4 -> "program"; else -> "unknown" },
         autoSupported = (v shr 8) and 1 == 1,
     )
 

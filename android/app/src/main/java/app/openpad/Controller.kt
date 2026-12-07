@@ -380,10 +380,11 @@ class Controller(private val app: Application) {
 
     /** Experimental, belt stopped only: one read of property 10 (modeStatus): does the C2S have auto mode? */
     fun readAutoMode() = readOnce(10) { reply ->
-        val v = Supplement.propertyValue(reply, 10)
-        if (v == null) "Reply: ${reply.toHex()} (couldn't decode, see the log)"
-        else Supplement.modeStatus(v).let { m ->
-            log.add("ks.mode", "value" to "0x%04x".format(v), "mode" to m.mode, "autoSupported" to m.autoSupported)
+        val p = Supplement.propertyValue(reply, 10)
+        if (p == null) "Reply: ${reply.toHex()} (couldn't decode, see the log)"
+        else if (p.errCode != 0) "Treadmill refused the read (error ${p.errCode})".also { log.add("ks.mode", "errCode" to p.errCode) }
+        else Supplement.modeStatus(p.value).let { m ->
+            log.add("ks.mode", "value" to "0x%04x".format(p.value), "mode" to m.mode, "autoSupported" to m.autoSupported)
             "Auto mode ${if (m.autoSupported) "supported" else "not supported"} · now ${m.mode}"
         }
     }

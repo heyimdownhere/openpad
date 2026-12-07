@@ -95,12 +95,17 @@ class FtmsTest {
 
     @Test fun `modeStatus read frame and decoding`() {
         assertEquals("72 00 01 0a 7d", Supplement.readProperty(10).toHex())
-        // value 0x0120: auto supported (bit 8), mode 1 = auto (bits 5-7)
-        val v = Supplement.propertyValue(Supplement.wrap(0x72, 0x00, 0x80, 0x01, 0x0a, 0x20, 0x01), 10)
-        assertEquals(0x0120, v)
-        assertEquals(Supplement.ModeStatus("auto", true), Supplement.modeStatus(v!!))
+        // Reply 72 80 04 [0a 00 20 01]: value 0x0120 = auto supported (bit 8), mode 1 = auto (bits 5-7)
+        val p = Supplement.propertyValue(Supplement.wrap(0x72, 0x80, 0x04, 0x0a, 0x00, 0x20, 0x01), 10)
+        assertEquals(Supplement.Prop(10, 0, 0x0120), p)
+        assertEquals(Supplement.ModeStatus("auto", true), Supplement.modeStatus(p!!.value))
         assertEquals(Supplement.ModeStatus("manual", false), Supplement.modeStatus(0x0000))
-        assertNull(Supplement.propertyValue(hex("71 00 80 00 0a 00 00 fb"), 10))
+        assertEquals(Supplement.ModeStatus("standby", true), Supplement.modeStatus(0x0140))
+        // refused (errCode 1), wrong group, set-reply op, wrong id
+        assertEquals(1, Supplement.propertyValue(Supplement.wrap(0x72, 0x80, 0x04, 0x0a, 0x01, 0x00, 0x00), 10)!!.errCode)
+        assertNull(Supplement.propertyValue(Supplement.wrap(0x71, 0x80, 0x04, 0x0a, 0x00, 0x00, 0x00), 10))
+        assertNull(Supplement.propertyValue(Supplement.wrap(0x72, 0x81, 0x04, 0x0a, 0x00, 0x00, 0x00), 10))
+        assertNull(Supplement.propertyValue(Supplement.wrap(0x72, 0x80, 0x04, 0x05, 0x00, 0x00, 0x00), 10))
     }
 
     @Test(expected = IllegalArgumentException::class)
