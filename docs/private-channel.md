@@ -191,3 +191,7 @@ ks.rx  72 80 04 05 00 00 00 fb      id 5, errCode 0, value 0 (no fault)
   has no auto mode, and KS Fit wouldn't offer it on this treadmill either. Don't
   send the "set auto" command.
 - Error code 0: no fault stored.
+
+Since then (0.2.3 release): **Read error code** and **Check auto mode** send the
+unlock automatically, once per connection, before the read. The debug-only
+unlock button is gone.

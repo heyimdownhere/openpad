@@ -389,26 +389,6 @@ class Controller(private val app: Application) {
         }
     }
 
-    /** Debug builds only: send the unlock handshake once, then (if accepted) check auto mode. */
-    fun unlockAndCheck() {
-        if (!BuildConfig.DEBUG) return
-        if (!_ui.value.connected) return toast("Not connected")
-        if (tm.demo) return toast("Not available in demo mode")
-        if (running() || speed > 0) return toast("Stop the belt first")
-        scope.launch {
-            try {
-                val reply = tm.unlock() ?: return@launch toast("Unlock: no reply. See the log.")
-                when (Supplement.unlockAccepted(reply)) {
-                    true -> { toast("Unlock accepted. Checking auto mode…"); delay(500); readAutoMode() }
-                    false -> toast("Unlock refused: ${reply.toHex()}")
-                    null -> toast("Unlock: unexpected reply ${reply.toHex()}")
-                }
-            } catch (e: Exception) {
-                toast("Unlock failed: ${e.message}")
-            }
-        }
-    }
-
     private fun readOnce(id: Int, show: (ByteArray) -> String) {
         if (!_ui.value.connected) return toast("Not connected")
         if (tm.demo) return toast("Not available in demo mode")

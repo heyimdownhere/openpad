@@ -132,9 +132,17 @@ treadmill firmware; KS Fit has no setting for it either.
 - [x] Correct the C2S GATT table: supplement service is `24e2521c…0a00` (not `eed6d5cc…`, which was another device)
 - [x] Run a listen session on the C2S and record what arrives: nothing on `ks.rx` or `ks.vendor.rx` over a 48 min walk (2026-12-06)
 - [ ] Listen again while pressing the remote: do presses send anything on the extra services?
-- [ ] Native app: one **Read error code** (`72 00 01 05 78`) with the belt stopped; record reply or no reply
-- [ ] If no reply: decide whether sending unlock (`0x71 0x05 …`) is acceptable
+- [x] Native app: one **Read error code** (`72 00 01 05 78`) with the belt stopped: no reply until unlocked
+- [x] Unlock (`71 00 05 …`) accepted by the C2S; after it, reads answer (error code 0). Reads now unlock automatically (2026-12-07)
 - [ ] If error code / run time / current are readable without writes, show them in Settings
+
+## Auto mode (TODO, see docs/private-channel.md and the ksfit repo's docs/auto-mode.md)
+- [x] Recover auto mode from KS Fit: modeStatus = property 10 (bits 5–7 mode, bit 8 autoSupport); set auto = `72 01 03 0A 20 00 A0`
+- [x] Read modeStatus on the C2S: `0x0000` (manual, autoSupport = 0) on 2026-12-07
+- [ ] Find out where the user sees "Auto" in KS Fit for this pad (screenshot); KS Fit's code shows the switch only when autoSupport = 1
+- [ ] If the remote has a mode key: switch to auto with it, then **Check auto mode** again. Does the value change?
+- [ ] If autoSupport turns out to be 1 (e.g. after KS Fit's later queries: systemInfo, propertyList): add an Auto / Manual switch (a property *set*, belt stopped)
+- [ ] Otherwise, consider an app-side hands-free mode (speed plans run by OpenPad)
 
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)

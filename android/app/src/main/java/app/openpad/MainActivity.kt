@@ -173,7 +173,6 @@ class MainActivity : ComponentActivity() {
                             listen = c::setListenPrivate,
                             readErrorCode = c::readErrorCode,
                             readAutoMode = c::readAutoMode,
-                            unlockAndCheck = c::unlockAndCheck,
                             disconnect = c::disconnect,
                             forget = c::forgetDevice,
                         ))

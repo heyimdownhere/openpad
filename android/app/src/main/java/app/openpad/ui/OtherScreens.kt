@@ -187,7 +187,6 @@ class SettingsActions(
     val listen: (Boolean) -> Unit,
     val readErrorCode: () -> Unit,
     val readAutoMode: () -> Unit,
-    val unlockAndCheck: () -> Unit,
     val disconnect: () -> Unit,
     val forget: () -> Unit,
 )
@@ -195,7 +194,7 @@ class SettingsActions(
 @Composable
 fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActions) {
     val pal = LocalPal.current
-    // Which command is waiting for confirmation: null, "error", "auto" or "unlock".
+    // Which read is waiting for confirmation: null, "error" or "auto".
     var confirmRead by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
         PageHeader("Settings", a.back)
@@ -240,15 +239,10 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
         Choices(listOf(false to "Listen: off", true to "Listen: on"), ui.listenPrivate, a.listen)
         Spacer(Modifier.size(8.dp))
         PadButton("Read error code (experimental)", { confirmRead = "error" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-        Hint("Sends one read request (72 00 01 05 78) with the belt stopped, and logs the reply.", Modifier.padding(top = 6.dp))
+        Hint("Sends one read request (72 00 01 05 78) with the belt stopped, and logs the reply. 0 = no fault.", Modifier.padding(top = 6.dp))
         Spacer(Modifier.size(8.dp))
         PadButton("Check auto mode (experimental)", { confirmRead = "auto" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-        Hint("Sends one read request (72 00 01 0A 7D) with the belt stopped: does the treadmill support auto mode, and which mode is it in? Doesn't change anything.", Modifier.padding(top = 6.dp))
-        if (app.openpad.BuildConfig.DEBUG) {
-            Spacer(Modifier.size(8.dp))
-            PadButton("Unlock + check auto mode (debug)", { confirmRead = "unlock" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-            Hint("Sends KS Fit's unlock handshake (71 00 05 …) once, then the auto mode read. The handshake changes no setting.", Modifier.padding(top = 6.dp))
-        }
+        Hint("Sends one read request (72 00 01 0A 7D) with the belt stopped: does the treadmill report auto mode support, and which mode is it in? Doesn't change anything.", Modifier.padding(top = 6.dp))
 
         Text("OpenPad $version. No accounts, no analytics. This app has no internet permission.",
             color = pal.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
@@ -257,9 +251,9 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
     confirmRead?.let { which ->
         AlertDialog(
             onDismissRequest = { confirmRead = null },
-            title = { Text(when (which) { "auto" -> "Check auto mode?"; "unlock" -> "Unlock, then check auto mode?"; else -> "Read error code?" }) },
-            text = { Text("Sends one KingSmith property read to the treadmill (belt must be stopped). It's a read, not a setting change, but the format is reverse-engineered and unverified. Stand clear of the belt.") },
-            confirmButton = { TextButton(onClick = { confirmRead = null; when (which) { "auto" -> a.readAutoMode(); "unlock" -> a.unlockAndCheck(); else -> a.readErrorCode() } }) { Text("Send once") } },
+            title = { Text(if (which == "auto") "Check auto mode?" else "Read error code?") },
+            text = { Text("Sends KingSmith's unlock handshake (if not sent yet on this connection), then one property read. The belt must be stopped. Neither changes a setting; both were tested on the C2S. Stand clear of the belt.") },
+            confirmButton = { TextButton(onClick = { confirmRead = null; if (which == "auto") a.readAutoMode() else a.readErrorCode() }) { Text("Send once") } },
             dismissButton = { TextButton(onClick = { confirmRead = null }) { Text("Cancel") } },
         )
     }

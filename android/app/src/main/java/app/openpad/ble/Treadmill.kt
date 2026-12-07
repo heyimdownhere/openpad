@@ -89,6 +89,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     private var setupJob: Job? = null
     private var lastDataLog = 0L
     private var supplementSubscribed = false
+    private var supplementUnlocked = false   // per connection: the C2S ignores reads until unlocked
 
     val cp = ControlPoint(log, write = { bytes -> writeChar(Uuids.CONTROL_POINT, bytes) })
 
@@ -135,6 +136,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         runCatching { g.close() }
         chars = emptyMap()
         supplementSubscribed = false
+        supplementUnlocked = false
         setupJob?.cancel()
         gattQueue.failAll()
         cp.failPending("disconnected")
@@ -407,12 +409,18 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
             "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false),
             "accepted" to (result?.let { Supplement.unlockAccepted(it) }))
+        if (result != null && Supplement.unlockAccepted(result) == true) supplementUnlocked = true
         return result
     }
 
     suspend fun readProperty(id: Int): ByteArray? {
         if (!supplementAvailable) throw IOException("supplement service not found")
         if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
+        // The C2S answers reads only after the unlock handshake (verified 2026-12-07).
+        if (!supplementUnlocked) {
+            val u = unlock() ?: throw IOException("no reply to unlock")
+            if (Supplement.unlockAccepted(u) != true) throw IOException("unlock refused: ${u.toHex()}")
+        }
         val bytes = Supplement.readProperty(id)
         log.add("ks.tx", "hex" to bytes.toHex(), "prop" to (Supplement.PROPERTIES[id] ?: "?"))
         val result = coroutineScope {
