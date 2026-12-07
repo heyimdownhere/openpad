@@ -137,6 +137,9 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
             }
         }
 
+        // Paused mid-walk: say so, count down to the automatic save, offer Finish now.
+        if (ui.sessionActive && !ui.running) PausedCard(ui.saveInMs, a.saveNow)
+
         // presets: tap = go, long-press = edit
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ui.presets.forEachIndexed { i, v ->
@@ -147,16 +150,12 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
         }
 
         val stop = ui.running
-        // Paused mid-walk: START resumes, Save now ends the walk without waiting for the pause timer.
-        val canSave = ui.sessionActive && !stop
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PadButton(
-                if (stop) "STOP" else "START", a.main, Modifier.weight(if (canSave) 1.6f else 1f),
+                if (stop) "STOP" else "START", a.main, Modifier.weight(1f),
                 bg = if (stop) pal.stop else pal.accent, fg = if (stop) androidx.compose.ui.graphics.Color.White else pal.onAccent,
                 enabled = ui.connected || stop, height = 84.dp, fontSize = 26.sp, weight = FontWeight.ExtraBold, radius = 22.dp,
             )
-            if (canSave) PadButton("Save now", a.saveNow, Modifier.weight(1f), height = 84.dp, fontSize = 18.sp, radius = 22.dp,
-                label = "End and save this walk now")
         }
     }
 
@@ -432,3 +431,34 @@ private fun PresetEditor(i: Int, start: Double, unit: SpeedUnit, range: SpeedRan
     }
 }
 
+
+/** "Walk paused" card: countdown ring to the automatic save, and Finish to save now. */
+@Composable
+private fun PausedCard(saveInMs: Long?, finish: () -> Unit) {
+    val pal = LocalPal.current
+    val left = saveInMs ?: 0L
+    val frac = (left.toFloat() / app.openpad.session.PAUSE_GRACE_MS).coerceIn(0f, 1f)
+    Row(
+        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(pal.panel)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val w = 4.dp.toPx()
+                val inset = w / 2
+                val sz = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+                val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+                drawArc(pal.line, 0f, 360f, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                drawArc(pal.accent, -90f, 360f * frac, false, tl, sz,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            }
+            Text(if (saveInMs == null) "…" else fmtTime(((left + 999) / 1000).toInt()), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f)) {
+            Text("Walk paused", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Saves to History on its own", fontSize = 13.sp, color = pal.dim)
+        }
+        StepButton("Finish", finish, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "Finish and save this walk now")
+    }
+}

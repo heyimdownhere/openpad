@@ -110,6 +110,7 @@ fun StepButton(
     height: Dp = 56.dp,
     radius: Dp = 18.dp,
     label: String? = null,
+    fontSize: TextUnit = 28.sp,
 ) {
     val pal = LocalPal.current
     val tap = rememberTap()
@@ -129,7 +130,7 @@ fun StepButton(
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(text, fontSize = fontSize, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
 }

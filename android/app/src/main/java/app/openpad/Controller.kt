@@ -67,6 +67,8 @@ data class WalkUi(
     val running: Boolean = false,
     val sessionActive: Boolean = false,
     val stateText: String = "Stopped",
+    /** Paused mid-walk: ms until the walk saves on its own (null otherwise). */
+    val saveInMs: Long? = null,
     val range: SpeedRange? = null,
     val alarm: Alarm? = null,
     val unit: SpeedUnit = SpeedUnit.MPH,
@@ -175,9 +177,10 @@ class Controller(private val app: Application) {
                 speed > 0 && now() < stoppingUntil -> "Stopping…"
                 speed > 0 -> "Walking"
                 r -> "Starting…"
-                tracker.active -> tracker.msUntilSave()?.let { "Paused · saving in ${fmtTime(((it + 999) / 1000).toInt())}" } ?: "Paused"
+                tracker.active -> "Paused"
                 else -> "Stopped"
             },
+            saveInMs = if (tracker.active && speed <= 0 && !r) tracker.msUntilSave() else null,
             range = tm.range.value,
             alarm = alarm,
             unit = prefs.unit,
