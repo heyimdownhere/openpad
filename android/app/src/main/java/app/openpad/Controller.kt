@@ -19,6 +19,8 @@ import app.openpad.data.DEFAULT_STEP_GOAL
 import app.openpad.data.Prefs
 import app.openpad.data.SessionStore
 import app.openpad.data.ThemeChoice
+import app.openpad.data.DEFAULT_TILES
+import app.openpad.data.Tile
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.Status
@@ -72,6 +74,9 @@ data class WalkUi(
     /** Steps today: saved walks plus the one in progress. */
     val stepsToday: Int = 0,
     val stepGoal: Int = DEFAULT_STEP_GOAL,
+    /** Walk screen stats the user picked, in order. */
+    val tiles: List<Tile> = DEFAULT_TILES,
+    val goalBar: Boolean = true,
 ) {
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
@@ -165,6 +170,8 @@ class Controller(private val app: Application) {
             demo = tm.demo,
             stepsToday = stepsToday,
             stepGoal = prefs.stepGoal,
+            tiles = prefs.tiles,
+            goalBar = prefs.goalBar,
         )
     }
 
@@ -352,6 +359,11 @@ class Controller(private val app: Application) {
     fun setUnit(u: SpeedUnit) { prefs.unit = u; refresh() }
     fun setTheme(t: ThemeChoice) { prefs.theme = t; refresh() }
     fun setStepGoal(g: Int) { prefs.stepGoal = g; refresh() }
+    fun setWalkLayout(tiles: List<Tile>, goalBar: Boolean) {
+        prefs.tiles = tiles; prefs.goalBar = goalBar
+        log.add("ui.layout", "tiles" to tiles.joinToString("+") { it.name }, "goalBar" to goalBar)
+        refresh()
+    }
 
     fun setListenPrivate(on: Boolean) {
         prefs.listenPrivate = on

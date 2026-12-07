@@ -47,3 +47,11 @@ fun stepSpeed(kmh: Double, dir: Int, u: SpeedUnit, range: SpeedRange?): Double {
     if (next == clampSpeed(kmh, r)) next = clampSpeed(kmh + dir * r.step, r)
     return next
 }
+
+/** Minutes per mile (or km) at this speed, as m:ss; a dash when stopped. */
+fun fmtPace(kmh: Double?, u: SpeedUnit): String {
+    val v = speedIn(kmh, u)
+    if (v < 0.1) return "–"
+    val s = Math.round(3600 / v).toInt()
+    return if (s >= 6000) "99:59" else "%d:%02d".format(s / 60, s % 60)
+}

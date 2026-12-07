@@ -55,6 +55,20 @@ const val DEFAULT_STEP_GOAL = 8000
 
 enum class ThemeChoice { AUTO, OLED, NAVY }
 
+/** What the walk screen can show. Order on screen = order in the user's list. */
+enum class Tile { SPEED, TIME, DISTANCE, STEPS, KCAL, PACE, AVG_SPEED, MAX_SPEED, CADENCE, GOAL_LEFT, CLOCK }
+
+/** First tile is shown huge, the next two large, the rest small in pairs. */
+const val MAX_TILES = 7
+val DEFAULT_TILES = listOf(Tile.SPEED, Tile.TIME, Tile.DISTANCE, Tile.STEPS, Tile.KCAL)
+
+/** Saved tile list → tiles; unknown names and duplicates are dropped, junk gives the default. */
+fun parseTiles(s: String?): List<Tile> {
+    if (s == null) return DEFAULT_TILES
+    val l = s.split(',').mapNotNull { n -> Tile.entries.firstOrNull { it.name == n } }.distinct().take(MAX_TILES)
+    return l.ifEmpty { DEFAULT_TILES }
+}
+
 /** The default presets: 1.5 / 2.5 / 3.7 mph, stored in km/h. */
 val DEFAULT_PRESETS: List<Double> = listOf(1.5, 2.5, 3.7).map { round2(fromSpeed(it, SpeedUnit.MPH)) }
 
@@ -78,6 +92,16 @@ class Prefs(context: Context) {
     var stepGoal: Int
         get() = p.getInt("stepGoal", DEFAULT_STEP_GOAL).takeIf { it in 1000..50000 } ?: DEFAULT_STEP_GOAL
         set(v) = p.edit().putInt("stepGoal", v).apply()
+
+    /** Walk screen: which stats show, in order. */
+    var tiles: List<Tile>
+        get() = parseTiles(p.getString("walk.tiles", null))
+        set(v) = p.edit().putString("walk.tiles", v.joinToString(",") { it.name }).apply()
+
+    /** Walk screen: show the daily step goal bar. */
+    var goalBar: Boolean
+        get() = p.getBoolean("walk.goalBar", true)
+        set(v) = p.edit().putBoolean("walk.goalBar", v).apply()
 
     var listenPrivate: Boolean
         get() = p.getBoolean("listenPrivate", false)

@@ -1,6 +1,7 @@
 // The walk screen (canvas board H with F's goal strip): today's step goal,
 // big stacked stats on the left, a speed rail with 0.5 mph marks on the
 // right (thumb side), three presets and a huge START/STOP at the bottom.
+// The stats are the user's pick (✎ in the header, or long-press the stats).
 package app.openpad.ui
 
 import android.view.HapticFeedbackConstants
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -25,6 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -33,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -41,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -54,15 +62,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.openpad.WalkUi
 import app.openpad.ble.Conn
+import app.openpad.data.DEFAULT_TILES
+import app.openpad.data.MAX_TILES
+import app.openpad.data.Tile
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.fmtDist
+import app.openpad.ftms.fmtPace
 import app.openpad.ftms.fmtSpeed
 import app.openpad.ftms.fmtTime
 import app.openpad.ftms.fromSpeed
 import app.openpad.ftms.railMarks
 import app.openpad.ftms.stepSpeed
 import java.text.NumberFormat
+import kotlinx.coroutines.delay
 
 class WalkActions(
     val main: () -> Unit,
@@ -74,12 +87,14 @@ class WalkActions(
     val history: () -> Unit,
     val settings: () -> Unit,
     val cancel: () -> Unit,
+    val setLayout: (List<Tile>, Boolean) -> Unit,
 )
 
 @Composable
 fun WalkScreen(ui: WalkUi, a: WalkActions) {
     val pal = LocalPal.current
     var editing by remember { mutableStateOf<Int?>(null) }
+    var customizing by remember { mutableStateOf(false) }
     val canAdjust = ui.connected && ui.running
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -104,15 +119,16 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
                 androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Cancel", color = pal.accent) }
             }
             Spacer(Modifier.weight(1f))
+            IconText("✎", "Customize screen", { customizing = true })
             IconText("☰", "History", a.history)
             IconText("⚙", "Settings", a.settings)
         }
 
-        GoalStrip(ui.stepsToday, ui.stepGoal)
+        if (ui.goalBar) GoalStrip(ui.stepsToday, ui.stepGoal)
 
         // main: stacked stats on the left, speed rail on the right (thumb side)
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Stats(ui, Modifier.weight(1f).fillMaxHeight())
+            Stats(ui, Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) { detectTapGestures(onLongPress = { customizing = true }) })
             Column(Modifier.width(96.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PadButton("+", { a.nudge(+1) }, Modifier.fillMaxWidth(), enabled = canAdjust, height = 56.dp, fontSize = 28.sp, radius = 18.dp, label = "Faster")
                 SpeedRail(ui.target ?: ui.speed, ui.effectiveRange, ui.unit, canAdjust, a.setTarget, Modifier.weight(1f).fillMaxWidth())
@@ -135,6 +151,10 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
             bg = if (stop) pal.stop else pal.accent, fg = if (stop) androidx.compose.ui.graphics.Color.White else pal.onAccent,
             enabled = ui.connected || stop, height = 84.dp, fontSize = 26.sp, weight = FontWeight.ExtraBold, radius = 22.dp,
         )
+    }
+
+    if (customizing) {
+        Customize(ui.tiles, ui.goalBar, a.setLayout, onDismiss = { customizing = false })
     }
 
     editing?.let { i ->
@@ -184,28 +204,109 @@ private fun Rule() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPal.current.line))
 }
 
-/** Speed, time and distance stacked large, steps and calories smaller underneath. */
+private const val DASH = "–"
+
+/** One stat as shown: a caps label, the value, and an optional unit. */
+private class TileView(val label: String, val value: String, val unit: String?)
+
+private fun tileName(t: Tile) = when (t) {
+    Tile.SPEED -> "Speed"; Tile.TIME -> "Time"; Tile.DISTANCE -> "Distance"
+    Tile.STEPS -> "Steps"; Tile.KCAL -> "Calories"; Tile.PACE -> "Pace"
+    Tile.AVG_SPEED -> "Average speed"; Tile.MAX_SPEED -> "Top speed"
+    Tile.CADENCE -> "Cadence (steps/min)"; Tile.GOAL_LEFT -> "Steps to goal"; Tile.CLOCK -> "Clock"
+}
+
+private fun tileView(t: Tile, ui: WalkUi, clock: String): TileView {
+    val s = ui.summary
+    val u = ui.unit
+    val nf = NumberFormat.getIntegerInstance()
+    return when (t) {
+        Tile.SPEED -> TileView("SPEED", fmtSpeed(ui.speed, u), u.speed)
+        Tile.TIME -> TileView("TIME", fmtTime(s?.seconds), null)
+        Tile.DISTANCE -> TileView("DISTANCE", fmtDist(s?.distance, u), u.dist)
+        Tile.STEPS -> TileView("STEPS", s?.steps?.let(nf::format) ?: if (ui.reading.steps != null) "0" else DASH, null)
+        Tile.KCAL -> TileView("KCAL", s?.energy?.toString() ?: if (ui.reading.energy != null) "0" else DASH, null)
+        Tile.PACE -> TileView("PACE", fmtPace(ui.speed, u), "/${u.dist}")
+        Tile.AVG_SPEED -> TileView("AVG SPEED", if (s != null && s.seconds > 0) fmtSpeed(s.avgSpeed, u) else DASH, u.speed)
+        Tile.MAX_SPEED -> TileView("TOP SPEED", if (s != null && s.maxSpeed > 0) fmtSpeed(s.maxSpeed, u) else DASH, u.speed)
+        Tile.CADENCE -> TileView("CADENCE",
+            if (s?.steps != null && s.seconds >= 30) "${Math.round(s.steps * 60.0 / s.seconds)}" else DASH, "spm")
+        Tile.GOAL_LEFT -> TileView("TO GOAL", nf.format(maxOf(0, ui.stepGoal - ui.stepsToday)), "steps")
+        Tile.CLOCK -> TileView("CLOCK", clock, null)
+    }
+}
+
+/** The user's stats: the first one huge, the next two large, the rest small in pairs. */
 @Composable
 private fun Stats(ui: WalkUi, modifier: Modifier) {
     val pal = LocalPal.current
-    val s = ui.summary
-    val showKcal = s?.energy != null || ui.reading.energy != null
-    val showSteps = s?.steps != null || ui.reading.steps != null
+    val ctx = LocalContext.current
+    val clock = if (Tile.CLOCK in ui.tiles) {
+        val fmt = remember { android.text.format.DateFormat.getTimeFormat(ctx) }
+        produceState(fmt.format(java.util.Date())) { while (true) { delay(5_000); value = fmt.format(java.util.Date()) } }.value
+    } else ""
+    val views = ui.tiles.map { tileView(it, ui, clock) }
     Column(modifier) {
-        Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {
-            Label("SPEED · ${ui.unit.speed.uppercase()} · ${ui.stateText.uppercase()}")
-            Text(fmtSpeed(ui.speed, ui.unit), style = Numbers, fontSize = 104.sp, lineHeight = 100.sp, letterSpacing = (-3).sp, color = pal.text,
-                modifier = Modifier.semantics { contentDescription = "Speed ${fmtSpeed(ui.speed, ui.unit)} ${ui.unit.speed}" })
+        views.firstOrNull()?.let { h ->
+            Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {
+                Label(listOfNotNull(h.label, h.unit?.uppercase(), ui.stateText.uppercase()).joinToString(" · "))
+                val size = when (h.value.length) { in 0..4 -> 104; 5 -> 92; 6 -> 78; else -> 66 }
+                Text(h.value, style = Numbers, fontSize = size.sp, lineHeight = (size - 4).sp, letterSpacing = (-3).sp, color = pal.text, maxLines = 1,
+                    modifier = Modifier.semantics { contentDescription = "${h.label.lowercase()} ${h.value} ${h.unit ?: ""}" })
+            }
         }
-        Rule()
-        BigStat("TIME", fmtTime(s?.seconds), 48, modifier = Modifier.padding(vertical = 14.dp))
-        Rule()
-        BigStat("DISTANCE", fmtDist(s?.distance, ui.unit), 40, ui.unit.dist, Modifier.padding(vertical = 14.dp))
-        if (showSteps || showKcal) {
+        views.drop(1).take(2).forEachIndexed { i, v ->
             Rule()
+            BigStat(v.label, v.value, if (i == 0) 48 else 40, v.unit, Modifier.padding(vertical = 14.dp))
+        }
+        views.drop(3).chunked(2).forEachIndexed { i, pair ->
+            if (i == 0) Rule()
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showSteps) BigStat("STEPS", NumberFormat.getIntegerInstance().format(s?.steps ?: 0), 26, modifier = Modifier.weight(1f))
-                if (showKcal) BigStat("KCAL", "${s?.energy ?: 0}", 26, modifier = Modifier.weight(1f))
+                pair.forEach { BigStat(it.label, it.value, 26, it.unit, Modifier.weight(1f)) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Pick which stats show and in what order. Changes apply at once and stay on this phone. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun Customize(tiles: List<Tile>, goalBar: Boolean, onChange: (List<Tile>, Boolean) -> Unit, onDismiss: () -> Unit) {
+    val pal = LocalPal.current
+    fun set(l: List<Tile>) = onChange(l, goalBar)
+    fun move(i: Int, d: Int) = set(tiles.toMutableList().apply { add(i + d, removeAt(i)) })
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = pal.panel2, contentColor = pal.text) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Customize walk screen", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("The first stat is the biggest. Saved on this phone only.", color = pal.dim)
+            Label("SHOWN")
+            tiles.forEachIndexed { i, t ->
+                val size = when (i) { 0 -> "Huge"; 1, 2 -> "Large"; else -> "Small" }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tileName(t), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(size, color = pal.dim, fontSize = 13.sp)
+                    }
+                    PadButton("↑", { move(i, -1) }, Modifier.size(48.dp), enabled = i > 0, height = 48.dp, fontSize = 18.sp, label = "Move ${tileName(t)} up")
+                    PadButton("↓", { move(i, +1) }, Modifier.size(48.dp), enabled = i < tiles.lastIndex, height = 48.dp, fontSize = 18.sp, label = "Move ${tileName(t)} down")
+                    PadButton("✕", { set(tiles - t) }, Modifier.size(48.dp), enabled = tiles.size > 1, height = 48.dp, fontSize = 16.sp, label = "Remove ${tileName(t)}")
+                }
+            }
+            val hidden = Tile.entries - tiles.toSet()
+            if (hidden.isNotEmpty()) {
+                Label(if (tiles.size >= MAX_TILES) "ADD (REMOVE ONE FIRST, $MAX_TILES MAX)" else "ADD")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    hidden.forEach { t -> PadButton("+ ${tileName(t)}", { set(tiles + t) }, enabled = tiles.size < MAX_TILES, height = 44.dp, label = "Add ${tileName(t)}") }
+                }
+            }
+            Label("DAILY GOAL BAR")
+            Choices(listOf(true to "Show", false to "Hide"), goalBar) { onChange(tiles, it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PadButton("Reset", { onChange(DEFAULT_TILES, true) }, Modifier.weight(1f), height = 56.dp)
+                PadButton("Done", onDismiss, Modifier.weight(1f), bg = pal.accent, fg = pal.onAccent, height = 56.dp)
             }
         }
     }

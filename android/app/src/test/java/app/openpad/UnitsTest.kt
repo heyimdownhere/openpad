@@ -45,4 +45,10 @@ class UnitsTest {
     @Test fun `time formatting`() {
         assertEquals("0:00", fmtTime(null)); assertEquals("2:05", fmtTime(125)); assertEquals("1:00:01", fmtTime(3601))
     }
+
+    @Test fun `pace formatting`() {
+        assertEquals("–", fmtPace(0.0, SpeedUnit.MPH))
+        assertEquals("20:00", fmtPace(fromSpeed(3.0, SpeedUnit.MPH), SpeedUnit.MPH))
+        assertEquals("12:00", fmtPace(5.0, SpeedUnit.KMH))
+    }
 }

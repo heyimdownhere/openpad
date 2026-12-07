@@ -186,6 +186,7 @@ class MainActivity : ComponentActivity() {
                             defaultPreset = c::resetPreset,
                             history = { page = Page.HISTORY },
                             settings = { page = Page.SETTINGS },
+                            setLayout = c::setWalkLayout,
                             cancel = c::disconnect,
                         ))
                     } else {
