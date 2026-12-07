@@ -172,6 +172,7 @@ class MainActivity : ComponentActivity() {
                             clearLog = { c.log.clear(); logText = "" },
                             listen = c::setListenPrivate,
                             readErrorCode = c::readErrorCode,
+                            readAutoMode = c::readAutoMode,
                             disconnect = c::disconnect,
                             forget = c::forgetDevice,
                         ))

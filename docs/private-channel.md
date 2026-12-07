@@ -94,7 +94,7 @@ Read property 5 (error code): **`72 00 01 05 78`**.
 ## How OpenPad probes it (safely)
 
 **Rules:** OpenPad never sends set, unlock, OTA or action commands. The code
-can't even build them: `Supplement.readProperty()` accepts only IDs 4, 5 and 9,
+can't even build them: `Supplement.readProperty()` accepts only IDs 4, 5, 9 and 10,
 and that is enforced by a unit test.
 
 ### 1. Listen-only (both apps)
@@ -148,3 +148,12 @@ Android's HCI snoop log needs root on this Samsung (Galaxy S25 Ultra, December 2
 `adb bugreport` omits it, the `BTSNOOP_LOG_SUMMARY` in `dumpsys` has no ACL
 data, the snoop socket (TCP 8872) doesn't answer, and SysDump's copy leaves
 `log/bluetooth/` empty. A hardware sniffer (nRF52840 dongle) would work.
+
+## Auto mode check (OpenPad 0.2.3)
+
+Settings → Developer → **Check auto mode** sends one read of property 10
+(`modeStatus`): `72 00 01 0A 7D`, belt stopped. In the reply, bit 8 = auto mode
+supported, and bits 5–7 = current mode (0 manual, 1 auto, 2 standby). The
+result goes to the toast and the log (`ks.mode`). Switching modes would need a
+property *set*, which OpenPad still can't build. The ksfit repo's
+`docs/auto-mode.md` has the full analysis.

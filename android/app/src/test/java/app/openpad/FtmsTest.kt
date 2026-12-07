@@ -93,6 +93,16 @@ class FtmsTest {
         assertFalse(Supplement.checksumOk(hex("72 00 01 05 79")))
     }
 
+    @Test fun `modeStatus read frame and decoding`() {
+        assertEquals("72 00 01 0a 7d", Supplement.readProperty(10).toHex())
+        // value 0x0120: auto supported (bit 8), mode 1 = auto (bits 5-7)
+        val v = Supplement.propertyValue(Supplement.wrap(0x72, 0x00, 0x80, 0x01, 0x0a, 0x20, 0x01), 10)
+        assertEquals(0x0120, v)
+        assertEquals(Supplement.ModeStatus("auto", true), Supplement.modeStatus(v!!))
+        assertEquals(Supplement.ModeStatus("manual", false), Supplement.modeStatus(0x0000))
+        assertNull(Supplement.propertyValue(hex("71 00 80 00 0a 00 00 fb"), 10))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `settable properties can never be built`() { Supplement.readProperty(6) } // childLock
 }

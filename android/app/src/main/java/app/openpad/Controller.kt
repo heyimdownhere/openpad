@@ -27,6 +27,8 @@ import app.openpad.ftms.Status
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.stepSpeed
+import app.openpad.ftms.Supplement
+import app.openpad.ftms.toHex
 import app.openpad.log.AppLog
 import app.openpad.service.WalkService
 import app.openpad.session.Reading
@@ -374,14 +376,26 @@ class Controller(private val app: Application) {
     }
 
     /** Experimental, belt stopped only: one read of KingSmith property 5 (error code). */
-    fun readErrorCode() {
+    fun readErrorCode() = readOnce(5) { "Reply: ${it.toHex()}" }
+
+    /** Experimental, belt stopped only: one read of property 10 (modeStatus): does the C2S have auto mode? */
+    fun readAutoMode() = readOnce(10) { reply ->
+        val v = Supplement.propertyValue(reply, 10)
+        if (v == null) "Reply: ${reply.toHex()} (couldn't decode, see the log)"
+        else Supplement.modeStatus(v).let { m ->
+            log.add("ks.mode", "value" to "0x%04x".format(v), "mode" to m.mode, "autoSupported" to m.autoSupported)
+            "Auto mode ${if (m.autoSupported) "supported" else "not supported"} · now ${m.mode}"
+        }
+    }
+
+    private fun readOnce(id: Int, show: (ByteArray) -> String) {
         if (!_ui.value.connected) return toast("Not connected")
         if (tm.demo) return toast("Not available in demo mode")
         if (running() || speed > 0) return toast("Stop the belt first")
         scope.launch {
             try {
-                val reply = tm.readProperty(5)
-                toast(reply?.let { "Reply: $it" } ?: "No reply. See the log.")
+                val reply = tm.readProperty(id)
+                toast(reply?.let(show) ?: "No reply. See the log.")
             } catch (e: Exception) {
                 toast("Read failed: ${e.message}")
             }

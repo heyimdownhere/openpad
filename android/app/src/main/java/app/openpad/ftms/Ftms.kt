@@ -191,7 +191,8 @@ object Cmd {
  * Groups: 0x71 system, 0x72 properties, 0x73 events, 0x74 OTA, 0x75 actions.
  *
  * OpenPad only ever builds property READS. Set, unlock, OTA and action
- * commands are intentionally not implemented.
+ * commands are intentionally not implemented (switching to auto mode would
+ * be a set: see the ksfit repo's docs/auto-mode.md).
  */
 object Supplement {
     const val SYSTEM = 0x71
@@ -209,11 +210,34 @@ object Supplement {
         return (body.toList() + sum).map { it.toByte() }.toByteArray()
     }
 
-    /** Read one property. Only read-type properties may be requested. */
+    /** Properties OpenPad may READ: motorVersion, errCode, readOnly, modeStatus. */
+    val READABLE = setOf(4, 5, 9, 10)
+
+    /** Read one property (op 0x00). Writing (op 0x01) is never built. */
     fun readProperty(id: Int): ByteArray {
-        require(id in setOf(4, 5, 9)) { "only motorVersion, errCode and readOnly may be read" }
+        require(id in READABLE) { "only motorVersion, errCode, readOnly and modeStatus may be read" }
         return wrap(PROPERTY, 0x00, 0x01, id)
     }
+
+    /**
+     * The 16-bit value of property [id] in a reply, or null. KS Fit's parser
+     * suggests [0x72, ?, 0x80, …, id, lo, hi, …, checksum]; that layout is
+     * unverified, so this searches for the id after the header.
+     */
+    fun propertyValue(reply: ByteArray, id: Int): Int? {
+        val b = reply.map { it.toInt() and 0xff }
+        if (b.size < 7 || b[0] != PROPERTY) return null
+        for (i in 3..b.size - 4) if (b[i] == id) return b[i + 1] or (b[i + 2] shl 8)
+        return null
+    }
+
+    data class ModeStatus(val mode: String, val autoSupported: Boolean)
+
+    /** modeStatus (property 10): bits 5–7 = mode, bit 8 = auto mode supported. */
+    fun modeStatus(v: Int) = ModeStatus(
+        mode = when ((v shr 5) and 7) { 0 -> "manual"; 1 -> "auto"; 2 -> "standby"; 3 -> "course"; 4 -> "program"; else -> "unknown" },
+        autoSupported = (v shr 8) and 1 == 1,
+    )
 
     fun checksumOk(v: ByteArray): Boolean =
         v.size >= 2 && (v.dropLast(1).sumOf { it.toInt() and 0xff } and 0xff) == (v.last().toInt() and 0xff)

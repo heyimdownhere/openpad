@@ -186,6 +186,7 @@ class SettingsActions(
     val clearLog: () -> Unit,
     val listen: (Boolean) -> Unit,
     val readErrorCode: () -> Unit,
+    val readAutoMode: () -> Unit,
     val disconnect: () -> Unit,
     val forget: () -> Unit,
 )
@@ -193,7 +194,8 @@ class SettingsActions(
 @Composable
 fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActions) {
     val pal = LocalPal.current
-    var confirmRead by remember { mutableStateOf(false) }
+    // Which read is waiting for confirmation: null, "error" or "auto".
+    var confirmRead by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
         PageHeader("Settings", a.back)
 
@@ -236,18 +238,23 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
         Hint("Listen-only: records what the treadmill sends on KingSmith's extra Bluetooth services into the log. OpenPad never writes to them. Takes effect on the next connect.")
         Choices(listOf(false to "Listen: off", true to "Listen: on"), ui.listenPrivate, a.listen)
         Spacer(Modifier.size(8.dp))
-        PadButton("Read error code (experimental)", { confirmRead = true }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
+        PadButton("Read error code (experimental)", { confirmRead = "error" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
         Hint("Sends one read request (72 00 01 05 78) with the belt stopped, and logs the reply.", Modifier.padding(top = 6.dp))
+        Spacer(Modifier.size(8.dp))
+        PadButton("Check auto mode (experimental)", { confirmRead = "auto" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
+        Hint("Sends one read request (72 00 01 0A 7D) with the belt stopped: does the treadmill support auto mode, and which mode is it in? Doesn't change anything.", Modifier.padding(top = 6.dp))
 
         Text("OpenPad $version. No accounts, no analytics. This app has no internet permission.",
             color = pal.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
     }
 
-    if (confirmRead) AlertDialog(
-        onDismissRequest = { confirmRead = false },
-        title = { Text("Read error code?") },
-        text = { Text("Sends one KingSmith property read to the treadmill (belt must be stopped). It's a read, not a setting change, but the format is reverse-engineered and unverified. Stand clear of the belt.") },
-        confirmButton = { TextButton(onClick = { confirmRead = false; a.readErrorCode() }) { Text("Send once") } },
-        dismissButton = { TextButton(onClick = { confirmRead = false }) { Text("Cancel") } },
-    )
+    confirmRead?.let { which ->
+        AlertDialog(
+            onDismissRequest = { confirmRead = null },
+            title = { Text(if (which == "auto") "Check auto mode?" else "Read error code?") },
+            text = { Text("Sends one KingSmith property read to the treadmill (belt must be stopped). It's a read, not a setting change, but the format is reverse-engineered and unverified. Stand clear of the belt.") },
+            confirmButton = { TextButton(onClick = { confirmRead = null; if (which == "auto") a.readAutoMode() else a.readErrorCode() }) { Text("Send once") } },
+            dismissButton = { TextButton(onClick = { confirmRead = null }) { Text("Cancel") } },
+        )
+    }
 }

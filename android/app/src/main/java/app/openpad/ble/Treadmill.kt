@@ -390,7 +390,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
      * Experimental: one KingSmith property READ (see Supplement). Returns the
      * reply as hex, or null if the treadmill doesn't answer within 2 s.
      */
-    suspend fun readProperty(id: Int): String? {
+    suspend fun readProperty(id: Int): ByteArray? {
         if (!supplementAvailable) throw IOException("supplement service not found")
         if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
         val bytes = Supplement.readProperty(id)
@@ -405,6 +405,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         }
         log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
             "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false))
-        return result?.toHex()
+        return result
     }
 }
