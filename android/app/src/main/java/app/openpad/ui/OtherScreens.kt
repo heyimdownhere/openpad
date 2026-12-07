@@ -187,6 +187,8 @@ class SettingsActions(
     val listen: (Boolean) -> Unit,
     val readErrorCode: () -> Unit,
     val readAutoMode: () -> Unit,
+    val health: (app.openpad.health.HealthSync) -> Unit,
+    val syncHealth: () -> Unit,
     val disconnect: () -> Unit,
     val forget: () -> Unit,
 )
@@ -207,6 +209,23 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
 
         Section("Daily step goal")
         Choices(listOf(5000, 8000, 10000, 12000).map { it to NumberFormat.getIntegerInstance().format(it) }, ui.stepGoal, a.stepGoal)
+
+        Section("Health Connect")
+        if (!ui.healthAvailable) {
+            Hint("Health Connect isn't available on this phone.")
+        } else {
+            Choices(listOf(app.openpad.health.HealthSync.BOTH to "On", app.openpad.health.HealthSync.OUT to "Send only", app.openpad.health.HealthSync.OFF to "Off"),
+                ui.healthSync, a.health)
+            Hint(when (ui.healthSync) {
+                app.openpad.health.HealthSync.BOTH -> "Walks are saved to Health Connect, and today's steps from all your apps and devices fill the goal bar" +
+                    (ui.healthStepsToday?.let { " (${NumberFormat.getIntegerInstance().format(it)} so far)." } ?: ".")
+                app.openpad.health.HealthSync.OUT -> "Each walk is saved to Health Connect (steps, distance, calories, time). The goal bar counts treadmill steps only."
+                app.openpad.health.HealthSync.OFF -> "Nothing is shared. On: send walks and read today's total steps. Send only: send walks."
+            } + " Health Connect keeps everything on this phone.", Modifier.padding(top = 6.dp))
+            if (ui.healthSync != app.openpad.health.HealthSync.OFF) {
+                PadButton("Send all past walks", a.syncHealth, Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        }
 
         Section("Treadmill")
         Hint(when {

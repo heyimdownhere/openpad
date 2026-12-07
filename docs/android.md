@@ -139,3 +139,25 @@ for real. Demo walks are never saved to History. Tap **Exit** in the header to l
 so testing never touches your walk history. Only one of the two can be
 connected to the treadmill at a time.
 
+## Health Connect (0.3.0)
+
+Settings → **Health Connect** has three choices:
+
+| Choice | Writes walks out | Reads today's steps in |
+|---|---|---|
+| **On** | yes | yes: the goal bar shows today's total from all apps and devices (Health Connect removes overlaps by its priority list), plus the walk in progress |
+| **Send only** | yes | no: the goal bar counts treadmill steps only |
+| **Off** (default) | no | no |
+
+- Each saved walk becomes an exercise session (walking, "Treadmill walk") plus
+  steps, distance and total calories. Record ids are `openpad-<start>-<kind>`,
+  so writing again updates instead of duplicating. **Send all past walks**
+  back-fills history, and turning sync on does this once automatically.
+- Deleting a walk in History also deletes it from Health Connect.
+- Reads happen only while OpenPad is on screen (Android allows foreground reads
+  only): on resume, then every 5 minutes.
+- The log records only that a sync happened (`hc.write records=4`,
+  `hc.read ok=true`), never values. The app still has no internet permission.
+- Code: `health/Health.kt`. The permission rationale screen is
+  `health/HealthPrivacyActivity.kt`.
+

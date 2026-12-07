@@ -1,5 +1,11 @@
 package app.openpad
 
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.openpad.health.Health
+import app.openpad.health.HealthSync
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.ClipData
@@ -72,6 +78,26 @@ class MainActivity : ComponentActivity() {
         if (controller.tm.bluetoothOn) then?.invoke()
     }
 
+    // Health Connect: the choice waiting on its permission dialog, and what was already granted.
+    private var pendingHealth: HealthSync? = null
+    private var pendingHave: Set<String> = emptySet()
+    private val askHealth = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        val want = pendingHealth ?: return@registerForActivityResult
+        pendingHealth = null
+        controller.setHealthSync(want, pendingHave + granted)
+    }
+
+    private fun chooseHealth(want: HealthSync) {
+        if (want == HealthSync.OFF) return controller.setHealthSync(HealthSync.OFF, emptySet())
+        if (!controller.health.available) return controller.toast("Health Connect isn't available on this phone")
+        lifecycleScope.launch {
+            val have = runCatching { controller.health.granted() }.getOrDefault(emptySet())
+            val need = Health.permissionsFor(want)
+            if (have.containsAll(need)) controller.setHealthSync(want, have)
+            else { pendingHealth = want; pendingHave = have; askHealth.launch(need) }
+        }
+    }
+
     private fun hasBt() = btPerms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     /** Make sure we have permission and Bluetooth is on, then run [then]. */
@@ -92,6 +118,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         autoConnect = savedInstanceState == null
         setContent { Root() }
+        // Today's steps from Health Connect: refreshed while OpenPad is on screen
+        // (Android only allows foreground reads), every 5 minutes.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) { controller.refreshHealthSteps(); delay(5 * 60_000L) }
+            }
+        }
     }
 
     private var autoConnect = false
@@ -173,6 +206,8 @@ class MainActivity : ComponentActivity() {
                             listen = c::setListenPrivate,
                             readErrorCode = c::readErrorCode,
                             readAutoMode = c::readAutoMode,
+                            health = ::chooseHealth,
+                            syncHealth = c::syncAllWalks,
                             disconnect = c::disconnect,
                             forget = c::forgetDevice,
                         ))

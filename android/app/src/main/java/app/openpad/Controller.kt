@@ -21,6 +21,9 @@ import app.openpad.data.SessionStore
 import app.openpad.data.ThemeChoice
 import app.openpad.data.DEFAULT_TILES
 import app.openpad.data.Tile
+import app.openpad.health.Health
+import app.openpad.health.HealthSync
+import java.time.Instant
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.Status
@@ -79,6 +82,10 @@ data class WalkUi(
     /** Walk screen stats the user picked, in order. */
     val tiles: List<Tile> = DEFAULT_TILES,
     val goalBar: Boolean = true,
+    val healthSync: HealthSync = HealthSync.OFF,
+    val healthAvailable: Boolean = false,
+    /** Today's steps from Health Connect (all apps and devices), when sync is On. */
+    val healthStepsToday: Long? = null,
 ) {
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
@@ -91,6 +98,9 @@ class Controller(private val app: Application) {
     private val store = SessionStore(app)
     val tm = Treadmill(app, log, scope)
     val scanner = Scanner(app, log)
+    val health = Health(app, log)
+    private var healthSteps: Long? = null
+    private var healthStepsDay = 0L
 
     private val _ui = MutableStateFlow(WalkUi())
     val ui: StateFlow<WalkUi> = _ui.asStateFlow()
@@ -119,6 +129,9 @@ class Controller(private val app: Application) {
         scope.launch(Dispatchers.IO) {
             runCatching { store.add(s) }.onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
             _history.value = runCatching { store.all() }.getOrDefault(_history.value)
+            if (prefs.healthSync != HealthSync.OFF) {
+                runCatching { health.write(s) }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
+            }
         }
     })
 
@@ -142,8 +155,11 @@ class Controller(private val app: Application) {
     fun refresh() {
         val r = running()
         val active = tracker.summary()
-        // An active walk isn't in the history yet, so add its steps on top.
-        val stepsToday = totals(_history.value, startOfDay(now())).steps + (active?.steps ?: 0)
+        // An active walk isn't saved yet, so add its steps on top. With Health Connect
+        // "On", today's total comes from it (phone, watch and saved walks).
+        val today = startOfDay(now())
+        val hc = healthSteps?.takeIf { prefs.healthSync == HealthSync.BOTH && healthStepsDay == today }
+        val stepsToday = (hc?.toInt() ?: totals(_history.value, today).steps) + (active?.steps ?: 0)
         _ui.value = WalkUi(
             conn = tm.state.value,
             deviceName = tm.deviceName ?: prefs.lastName,
@@ -174,6 +190,9 @@ class Controller(private val app: Application) {
             stepGoal = prefs.stepGoal,
             tiles = prefs.tiles,
             goalBar = prefs.goalBar,
+            healthSync = prefs.healthSync,
+            healthAvailable = health.available,
+            healthStepsToday = hc,
         )
     }
 
@@ -361,6 +380,52 @@ class Controller(private val app: Application) {
     fun setUnit(u: SpeedUnit) { prefs.unit = u; refresh() }
     fun setTheme(t: ThemeChoice) { prefs.theme = t; refresh() }
     fun setStepGoal(g: Int) { prefs.stepGoal = g; refresh() }
+    // ---------- Health Connect ----------
+    /**
+     * Apply a Health Connect choice once the permissions it needs are [granted].
+     * Missing write access turns sync off; missing read access drops "On" to "Send only".
+     */
+    fun setHealthSync(want: HealthSync, granted: Set<String>) {
+        val mode = when {
+            want == HealthSync.OFF -> HealthSync.OFF
+            !granted.containsAll(Health.WRITE) -> HealthSync.OFF.also { toast("Health Connect access wasn't granted") }
+            want == HealthSync.BOTH && !granted.containsAll(Health.READ) -> HealthSync.OUT.also { toast("Steps read access wasn't granted: sending only") }
+            else -> want
+        }
+        val was = prefs.healthSync
+        prefs.healthSync = mode
+        log.add("hc.mode", "mode" to mode.name)
+        if (mode != HealthSync.BOTH) healthSteps = null
+        if (was == HealthSync.OFF && mode != HealthSync.OFF) syncAllWalks()
+        refreshHealthSteps()
+        refresh()
+    }
+
+    /** Send every saved walk to Health Connect. Repeats are harmless (records are keyed by start time). */
+    fun syncAllWalks() {
+        if (prefs.healthSync == HealthSync.OFF) return
+        scope.launch {
+            val all = withContext(Dispatchers.IO) { runCatching { store.all() }.getOrDefault(emptyList()) }
+            var ok = 0
+            for (s in all) runCatching { health.write(s); ok++ }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
+            log.add("hc.syncAll", "walks" to all.size, "ok" to ok)
+            toast(if (ok == all.size) "Sent ${all.size} walk${if (all.size == 1) "" else "s"} to Health Connect" else "Sent $ok of ${all.size} walks. See the log.")
+            refreshHealthSteps()
+        }
+    }
+
+    /** Read today's steps from Health Connect. Call while the app is visible (Android allows foreground reads only). */
+    fun refreshHealthSteps() {
+        if (prefs.healthSync != HealthSync.BOTH || !health.available) return
+        scope.launch {
+            val day = startOfDay(now())
+            runCatching { health.stepsSince(Instant.ofEpochMilli(day)) }
+                .onSuccess { healthSteps = it; healthStepsDay = day; log.add("hc.read", "ok" to (it != null)) }
+                .onFailure { log.add("hc.error", "op" to "read", "msg" to (it.message ?: "")) }
+            refresh()
+        }
+    }
+
     fun setWalkLayout(tiles: List<Tile>, goalBar: Boolean) {
         prefs.tiles = tiles; prefs.goalBar = goalBar
         log.add("ui.layout", "tiles" to tiles.joinToString("+") { it.name }, "goalBar" to goalBar)
@@ -415,6 +480,9 @@ class Controller(private val app: Application) {
     fun deleteSession(start: Long) {
         scope.launch {
             withContext(Dispatchers.IO) { store.remove(start) }
+            if (prefs.healthSync != HealthSync.OFF) {
+                runCatching { health.delete(start) }.onFailure { log.add("hc.error", "op" to "delete", "msg" to (it.message ?: "")) }
+            }
             loadHistory()
         }
     }

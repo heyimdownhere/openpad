@@ -7,6 +7,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import app.openpad.ftms.SpeedUnit
+import app.openpad.health.HealthSync
 import app.openpad.ftms.fromSpeed
 import app.openpad.ftms.round2
 import app.openpad.session.Session
@@ -102,6 +103,11 @@ class Prefs(context: Context) {
     var goalBar: Boolean
         get() = p.getBoolean("walk.goalBar", true)
         set(v) = p.edit().putBoolean("walk.goalBar", v).apply()
+
+    /** Health Connect: On (in + out), send only, or off. */
+    var healthSync: HealthSync
+        get() = runCatching { HealthSync.valueOf(p.getString("health.sync", "OFF")!!) }.getOrDefault(HealthSync.OFF)
+        set(v) = p.edit().putString("health.sync", v.name).apply()
 
     var listenPrivate: Boolean
         get() = p.getBoolean("listenPrivate", false)

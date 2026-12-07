@@ -144,6 +144,12 @@ treadmill firmware; KS Fit has no setting for it either.
 - [ ] If autoSupport turns out to be 1 (e.g. after KS Fit's later queries: systemInfo, propertyList): add an Auto / Manual switch (a property *set*, belt stopped)
 - [ ] Otherwise, consider an app-side hands-free mode (speed plans run by OpenPad)
 
+## Health Connect (0.3.0)
+- [x] Settings: On (out + in) / Send only / Off
+- [x] Write each walk: session + steps + distance + calories, keyed by start time; back-fill past walks; delete with history
+- [x] On: goal bar uses today's total steps from Health Connect (foreground reads, every 5 min)
+- [ ] Check on the phone that Samsung Health shows OpenPad walks, and set OpenPad's priority for steps if the watch also counts treadmill steps
+
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
 - Offline caching (service worker)
