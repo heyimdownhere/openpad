@@ -157,7 +157,7 @@ Settings → **Health Connect** has three choices:
 - Reads happen only while OpenPad is on screen (Android allows foreground reads
   only): on resume, then every 5 minutes.
 - The log records only that a sync happened (`hc.write records=4`,
-  `hc.read ok=true`, `hc.sync_all walks= ok=`), never values. The app still has no internet permission.
+  `hc.read ok=true`, `hc.backfill walks= ok=`), never values. The app still has no internet permission.
 - Code: `health/Health.kt`. The permission rationale screen is
   `health/HealthPrivacyActivity.kt`.
 
