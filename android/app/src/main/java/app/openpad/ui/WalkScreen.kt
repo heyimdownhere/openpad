@@ -131,9 +131,9 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Stats(ui, Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) { detectTapGestures(onLongPress = { customizing = true }) })
             Column(Modifier.width(96.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PadButton("+", { a.nudge(+1) }, Modifier.fillMaxWidth(), enabled = canAdjust, height = 56.dp, fontSize = 28.sp, radius = 18.dp, label = "Faster")
+                StepButton("+", { a.nudge(+1) }, Modifier.fillMaxWidth(), enabled = canAdjust, label = "Faster")
                 SpeedRail(ui.target ?: ui.speed, ui.effectiveRange, ui.unit, canAdjust, a.setTarget, Modifier.weight(1f).fillMaxWidth())
-                PadButton("−", { a.nudge(-1) }, Modifier.fillMaxWidth(), enabled = canAdjust, height = 56.dp, fontSize = 28.sp, radius = 18.dp, label = "Slower")
+                StepButton("−", { a.nudge(-1) }, Modifier.fillMaxWidth(), enabled = canAdjust, label = "Slower")
             }
         }
 
@@ -417,12 +417,12 @@ private fun PresetEditor(i: Int, start: Double, unit: SpeedUnit, range: SpeedRan
             Text("Edit preset ${i + 1}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text("Long-press any preset to change it. Saved on this phone only.", color = pal.dim)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PadButton("−", { v = stepSpeed(v, -1, unit, range) }, Modifier.size(72.dp), fontSize = 28.sp, radius = 36.dp, label = "Lower by 0.1")
+                StepButton("−", { v = stepSpeed(v, -1, unit, range) }, Modifier.size(72.dp), height = 72.dp, radius = 36.dp, label = "Lower by 0.1")
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(fmtSpeed(v, unit), style = Numbers, fontSize = 72.sp, lineHeight = 72.sp)
                     Text(unit.speed, color = pal.dim)
                 }
-                PadButton("+", { v = stepSpeed(v, +1, unit, range) }, Modifier.size(72.dp), fontSize = 28.sp, radius = 36.dp, label = "Raise by 0.1")
+                StepButton("+", { v = stepSpeed(v, +1, unit, range) }, Modifier.size(72.dp), height = 72.dp, radius = 36.dp, label = "Raise by 0.1")
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PadButton("Reset", { v = default }, Modifier.weight(1f), height = 60.dp)

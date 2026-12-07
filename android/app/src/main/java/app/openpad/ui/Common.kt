@@ -1,6 +1,11 @@
 package app.openpad.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -90,3 +95,41 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit
 
 @Composable
 fun RowScope.Spacer1() = androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+
+/**
+ * + / − speed steps: light accent tint with a 2 dp accent edge (design repo, option C).
+ * Lights up solid accent while pressed. Disabled keeps a faint outline instead of
+ * fading away, so the buttons stay findable.
+ */
+@Composable
+fun StepButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 56.dp,
+    radius: Dp = 18.dp,
+    label: String? = null,
+) {
+    val pal = LocalPal.current
+    val tap = rememberTap()
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val edge = if (enabled) pal.accent else pal.text.copy(alpha = 0.25f)
+    Surface(
+        onClick = { tap(); onClick() },
+        enabled = enabled,
+        shape = RoundedCornerShape(radius),
+        color = when { !enabled -> Color.Transparent; pressed -> pal.accent; else -> pal.accent.copy(alpha = 0.14f) },
+        contentColor = when { !enabled -> pal.text.copy(alpha = 0.35f); pressed -> pal.onAccent; else -> pal.accent },
+        interactionSource = source,
+        border = BorderStroke(2.dp, edge),
+        modifier = modifier
+            .defaultMinSize(minHeight = height)
+            .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
