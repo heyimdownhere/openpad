@@ -408,7 +408,7 @@ class Controller(private val app: Application) {
             val all = withContext(Dispatchers.IO) { runCatching { store.all() }.getOrDefault(emptyList()) }
             var ok = 0
             for (s in all) runCatching { health.write(s); ok++ }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
-            log.add("hc.syncAll", "walks" to all.size, "ok" to ok)
+            log.add("hc.sync_all", "walks" to all.size, "ok" to ok)
             toast(if (ok == all.size) "Sent ${all.size} walk${if (all.size == 1) "" else "s"} to Health Connect" else "Sent $ok of ${all.size} walks. See the log.")
             refreshHealthSteps()
         }
