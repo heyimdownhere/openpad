@@ -97,9 +97,16 @@ cd android
 ```
 
 The phone needs USB debugging or **Wireless debugging** on (Developer options),
-connected with `adb pair` / `adb connect`. Release builds are signed with the
-local debug key. That's fine for a personal sideloaded app, but keep the same PC
-(or copy `~/.android/debug.keystore`) to install updates over the top.
+connected with `adb pair` / `adb connect`.
+
+Release builds are signed with the **OpenPad release key** (since 0.2.3):
+`~/.android-keys/openpad-release.jks`, with its passwords in
+`~/.android-keys/openpad-release.properties`. Copy that file to
+`android/keystore.properties` (gitignored). Without it, release builds stop
+with an error instead of falling back to the debug key. Back up both files:
+the phone only installs updates signed with the same key. Builds up to 0.2.2
+used the debug key, so moving to the release key needs one uninstall, which
+deletes the history on the phone.
 
 ## First run
 

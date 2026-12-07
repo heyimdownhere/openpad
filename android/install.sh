@@ -20,6 +20,13 @@ else
   APK=app/build/outputs/apk/release/app-release.apk
 fi
 ls -lh "$APK"
-"$ADB" install -r "$APK"
+if ! OUT=$("$ADB" install -r "$APK" 2>&1); then
+  echo "$OUT"
+  if grep -q UPDATE_INCOMPATIBLE <<<"$OUT"; then
+    echo "The installed OpenPad is signed with a different key (0.2.2 and older used the debug key)."
+    echo "Export your history first (History > Export CSV), then: $ADB uninstall app.openpad && ./install.sh"
+  fi
+  exit 1
+fi
 "$ADB" shell am start -n app.openpad/.MainActivity >/dev/null
 echo "Installed and launched OpenPad."
