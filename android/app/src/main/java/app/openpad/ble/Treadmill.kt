@@ -390,6 +390,26 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
      * Experimental: one KingSmith property READ (see Supplement). Returns the
      * reply as hex, or null if the treadmill doesn't answer within 2 s.
      */
+    /** Experimental: the unlock handshake (see Supplement.unlock). Returns the reply, or null after 2 s. */
+    suspend fun unlock(): ByteArray? {
+        if (!supplementAvailable) throw IOException("supplement service not found")
+        val name = deviceName ?: throw IOException("no device name")
+        if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
+        val bytes = Supplement.unlock(name, kotlin.random.Random.nextInt(255))
+        log.add("ks.tx", "hex" to bytes.toHex(), "cmd" to "unlock")
+        val result = coroutineScope {
+            val wait = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(2000) { _supplement.first { (it.firstOrNull()?.toInt()?.and(0xff)) == Supplement.SYSTEM } }
+            }
+            writeChar(Uuids.KS_WRITE, bytes)
+            wait.await()
+        }
+        log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
+            "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false),
+            "accepted" to (result?.let { Supplement.unlockAccepted(it) }))
+        return result
+    }
+
     suspend fun readProperty(id: Int): ByteArray? {
         if (!supplementAvailable) throw IOException("supplement service not found")
         if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }

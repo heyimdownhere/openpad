@@ -157,3 +157,14 @@ supported, and bits 5–7 = current mode (0 manual, 1 auto, 2 standby). The
 result goes to the toast and the log (`ks.mode`). Switching modes would need a
 property *set*, which OpenPad still can't build. The ksfit repo's
 `docs/auto-mode.md` has the full analysis.
+
+### 2026-12-07: reads unanswered, unlock added (debug builds only)
+
+OpenPad Debug 0.2.3 sent `72 00 01 0a 7d` (modeStatus) and `72 00 01 05 78`
+(errCode) with the belt stopped, subscribed to `…0b00`. **No reply** to either.
+Most likely the C2S ignores reads until the unlock handshake. Debug builds now
+have Settings → Developer → **Unlock + check auto mode**, which sends
+`71 00 05 r k0..k3 cs` once (k = "-C2S" little-endian + r; see
+`Supplement.unlock`). If the reply is `71 80 00 …` (accepted), it reads
+modeStatus straight after. Set, OTA and action commands still can't be built.
+

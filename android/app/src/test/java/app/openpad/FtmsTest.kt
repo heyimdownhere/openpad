@@ -93,6 +93,16 @@ class FtmsTest {
         assertFalse(Supplement.checksumOk(hex("72 00 01 05 79")))
     }
 
+    @Test fun `unlock frame and reply`() {
+        // "-C2S" read little-endian = 0x5332432D
+        assertEquals("71 00 05 00 2d 43 32 53 6b", Supplement.unlock("KS-AP-C2S", 0).toHex())
+        assertEquals("71 00 05 05 32 43 32 53 75", Supplement.unlock("KS-AP-C2S", 5).toHex())
+        assertTrue(Supplement.checksumOk(Supplement.unlock("KS-AP-C2S", 200)))
+        assertEquals(true, Supplement.unlockAccepted(hex("71 80 00 f1")))
+        assertEquals(false, Supplement.unlockAccepted(hex("71 80 01 f2")))
+        assertNull(Supplement.unlockAccepted(hex("72 80 00 f2")))
+    }
+
     @Test fun `modeStatus read frame and decoding`() {
         assertEquals("72 00 01 0a 7d", Supplement.readProperty(10).toHex())
         // Reply 72 80 04 [0a 00 20 01]: value 0x0120 = auto supported (bit 8), mode 1 = auto (bits 5-7)

@@ -190,9 +190,9 @@ object Cmd {
  * Frame: [group, 0x00, length, payload..., checksum], checksum = sum & 0xFF.
  * Groups: 0x71 system, 0x72 properties, 0x73 events, 0x74 OTA, 0x75 actions.
  *
- * OpenPad only ever builds property READS. Set, unlock, OTA and action
- * commands are intentionally not implemented (switching to auto mode would
- * be a set: see the ksfit repo's docs/auto-mode.md).
+ * OpenPad builds property READS and the unlock handshake. Set, OTA and
+ * action commands are intentionally not implemented (switching to auto mode
+ * would be a set: see the ksfit repo's docs/auto-mode.md).
  */
 object Supplement {
     const val SYSTEM = 0x71
@@ -236,6 +236,27 @@ object Supplement {
             if (b[i] == id) return Prop(id, b[i + 1], b[i + 2] or (b[i + 3] shl 8))
         }
         return null
+    }
+
+    /**
+     * The unlock handshake KS Fit sends after connecting (`FTMSSupplement.unlockCmd`):
+     * 71 00 05 r k0 k1 k2 k3 cs, where k = (last 4 chars of the BLE name, read
+     * little-endian) + r, sent little-endian. It changes no setting.
+     */
+    fun unlock(deviceName: String, r: Int): ByteArray {
+        require(r in 0..254)
+        val tail = deviceName.takeLast(4).toByteArray(Charsets.US_ASCII)
+        var base = 0L
+        tail.reversed().forEach { base = (base shl 8) or (it.toLong() and 0xff) }
+        val k = base + r
+        return wrap(SYSTEM, 0x00, 0x05, r, (k and 0xff).toInt(), ((k shr 8) and 0xff).toInt(), ((k shr 16) and 0xff).toInt(), ((k shr 24) and 0xff).toInt())
+    }
+
+    /** Unlock reply (`_parseSystemInfo`): 71 80 00 … = accepted. Null if it isn't an unlock reply. */
+    fun unlockAccepted(reply: ByteArray): Boolean? {
+        val b = reply.map { it.toInt() and 0xff }
+        if (b.size < 3 || b[0] != SYSTEM || b[1] != 0x80) return null
+        return b[2] == 0
     }
 
     data class ModeStatus(val mode: String, val autoSupported: Boolean)
