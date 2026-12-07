@@ -30,6 +30,7 @@ import app.openpad.ftms.Status
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.stepSpeed
+import app.openpad.ftms.fmtTime
 import app.openpad.ftms.Supplement
 import app.openpad.ftms.toHex
 import app.openpad.log.AppLog
@@ -124,8 +125,9 @@ class Controller(private val app: Application) {
 
     private val tracker = SessionTracker(onEnd = { s ->
         lastSummary = s
-        if (sessionIsDemo) { log.add("session.demo"); return@SessionTracker }
+        if (sessionIsDemo) { log.add("session.demo"); toast("Demo walk ended (not saved)"); return@SessionTracker }
         log.add("session.saved")
+        toast("Walk saved")
         scope.launch(Dispatchers.IO) {
             runCatching { store.add(s) }.onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
             _history.value = runCatching { store.all() }.getOrDefault(_history.value)
@@ -173,7 +175,7 @@ class Controller(private val app: Application) {
                 speed > 0 && now() < stoppingUntil -> "Stopping…"
                 speed > 0 -> "Walking"
                 r -> "Starting…"
-                tracker.active -> "Paused"
+                tracker.active -> tracker.msUntilSave()?.let { "Paused · saving in ${fmtTime(((it + 999) / 1000).toInt())}" } ?: "Paused"
                 else -> "Stopped"
             },
             range = tm.range.value,
@@ -329,6 +331,15 @@ class Controller(private val app: Application) {
                 toast(if (e.message == "not supported") "Treadmill didn't accept START. Use its button, then control speed here." else "Start: ${e.message}")
             }
         }
+    }
+
+    /** End the paused walk now instead of waiting out the pause grace. */
+    fun saveNow() {
+        if (!tracker.active) return
+        if (running()) return toast("Stop the belt first")
+        log.add("session.savenow")
+        if (tracker.end() == null) toast("Walk under 30 seconds: not saved")
+        refresh()
     }
 
     fun setTarget(kmh: Double, immediate: Boolean = false) {

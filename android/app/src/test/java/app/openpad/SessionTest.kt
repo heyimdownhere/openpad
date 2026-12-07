@@ -10,6 +10,17 @@ class SessionTest {
     private var t = 0L
     private val clock = { t }
 
+    @Test fun `countdown to save while paused, and save now`() {
+        val ended = mutableListOf<Session>()
+        val s = SessionTracker(clock, 60_000) { ended += it }
+        assertNull(s.msUntilSave())
+        for (i in 0..40) { t = i * 1000L; s.update(Reading(speed = 3.6, distance = i)) }
+        assertNull("walking: no countdown", s.msUntilSave())
+        t = 41_000; s.update(Reading(speed = 0.0, distance = 40))
+        t = 56_000; assertEquals("60 s from the last moving reading (t=40 s)", 44_000L, s.msUntilSave())
+        assertNotNull(s.end()); assertEquals(1, ended.size); assertNull(s.msUntilSave())
+    }
+
     @Test fun `session starts on movement and ends after the grace period`() {
         val ended = mutableListOf<Session>()
         val s = SessionTracker(clock, 60_000) { ended += it }

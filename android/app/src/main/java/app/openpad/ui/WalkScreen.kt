@@ -88,6 +88,7 @@ class WalkActions(
     val settings: () -> Unit,
     val cancel: () -> Unit,
     val setLayout: (List<Tile>, Boolean) -> Unit,
+    val saveNow: () -> Unit,
 )
 
 @Composable
@@ -146,11 +147,17 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
         }
 
         val stop = ui.running
-        PadButton(
-            if (stop) "STOP" else "START", a.main, Modifier.fillMaxWidth(),
-            bg = if (stop) pal.stop else pal.accent, fg = if (stop) androidx.compose.ui.graphics.Color.White else pal.onAccent,
-            enabled = ui.connected || stop, height = 84.dp, fontSize = 26.sp, weight = FontWeight.ExtraBold, radius = 22.dp,
-        )
+        // Paused mid-walk: START resumes, Save now ends the walk without waiting for the pause timer.
+        val canSave = ui.sessionActive && !stop
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PadButton(
+                if (stop) "STOP" else "START", a.main, Modifier.weight(if (canSave) 1.6f else 1f),
+                bg = if (stop) pal.stop else pal.accent, fg = if (stop) androidx.compose.ui.graphics.Color.White else pal.onAccent,
+                enabled = ui.connected || stop, height = 84.dp, fontSize = 26.sp, weight = FontWeight.ExtraBold, radius = 22.dp,
+            )
+            if (canSave) PadButton("Save now", a.saveNow, Modifier.weight(1f), height = 84.dp, fontSize = 18.sp, radius = 22.dp,
+                label = "End and save this walk now")
+        }
     }
 
     if (customizing) {

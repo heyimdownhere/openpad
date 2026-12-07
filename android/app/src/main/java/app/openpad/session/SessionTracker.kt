@@ -70,6 +70,14 @@ class SessionTracker(
         return summary()
     }
 
+    /** While the belt is stopped mid-walk: ms until the walk saves itself. Null otherwise. */
+    @Synchronized
+    fun msUntilSave(): Long? {
+        val s = cur ?: return null
+        if (s.lastSpeed > 0) return null
+        return (grace - (now() - s.lastMoving)).coerceAtLeast(0)
+    }
+
     /** Call periodically (and on disconnect) so a stopped walk still ends. */
     @Synchronized
     fun tick(): Session? {

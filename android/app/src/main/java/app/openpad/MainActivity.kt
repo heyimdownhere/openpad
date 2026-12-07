@@ -223,6 +223,7 @@ class MainActivity : ComponentActivity() {
                             history = { page = Page.HISTORY },
                             settings = { page = Page.SETTINGS },
                             setLayout = c::setWalkLayout,
+                            saveNow = c::saveNow,
                             cancel = c::disconnect,
                         ))
                     } else {
