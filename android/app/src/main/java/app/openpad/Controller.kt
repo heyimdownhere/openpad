@@ -424,11 +424,25 @@ class Controller(private val app: Application) {
         refresh()
     }
 
-    /** Send every saved walk to Health Connect. Repeats are harmless (records are keyed by start time). */
+    /**
+     * Send every saved walk to Health Connect. Repeats are harmless (records are keyed by start time).
+     * With a weight, past walks' calories are worked out again from it first, in OpenPad's own history
+     * too, so the history and Health Connect agree.
+     */
     fun syncAllWalks() {
         if (prefs.healthSync == HealthSync.OFF) return
         scope.launch {
-            val all = withContext(Dispatchers.IO) { runCatching { store.all() }.getOrDefault(emptyList()) }
+            val kg = prefs.weightKg
+            val all = withContext(Dispatchers.IO) {
+                val saved = runCatching { store.all() }.getOrDefault(emptyList())
+                val redone = saved.map { it.withWeight(kg) }
+                val changed = redone.filterIndexed { i, s -> s.energy != saved[i].energy }
+                runCatching { changed.forEach(store::add) }
+                    .onSuccess { log.add("store.kcal", "walks" to changed.size) }
+                    .onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
+                redone
+            }
+            _history.value = all
             var ok = 0
             for (s in all) runCatching { health.write(s, prefs.weightKg); ok++ }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
             log.add("hc.backfill", "walks" to all.size, "ok" to ok)

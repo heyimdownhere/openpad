@@ -229,7 +229,7 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
                     kg == null -> "Calories come from the treadmill, which assumes an average weight. Add your weight in OpenHealth (or another app) and OpenPad will use it."
                     else -> "Calories are worked out from your weight, " +
                         (if (ui.unit == SpeedUnit.MPH) "%.0f lb".format(kg / 0.45359237) else "%.1f kg".format(kg)) +
-                        ", from Health Connect. Each walk also saves its active calories."
+                        ", from Health Connect. Each walk also saves its active calories. Send all past walks redoes older walks with it."
                 }, Modifier.padding(top = 8.dp))
                 if (!ui.weightAllowed) PadButton("Use my weight", { a.health(ui.healthSync) }, Modifier.fillMaxWidth().padding(top = 8.dp))
                 PadButton("Send all past walks", a.syncHealth, Modifier.fillMaxWidth().padding(top = 8.dp))
