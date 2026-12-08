@@ -2,6 +2,7 @@ package app.openpad
 
 import app.openpad.health.*
 import app.openpad.session.Session
+import app.openpad.session.withWeight
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,5 +22,18 @@ class HealthTest {
 
     @Test fun `ids are stable per walk`() {
         assertEquals("openpad-1765000000000-steps", recordId(walk.start, "steps"))
+    }
+
+    @Test fun `calories from weight (ACSM, level walking)`() {
+        val k = app.openpad.session.walkKcal(2400, 1800, 80.0)!!
+        assertEquals(96.0, k.active, 1e-9)                 // 0.0005 × 80 × 2400
+        assertEquals(96.0 + 42.0, k.total, 1e-9)           // + 0.0175 × 80 × 30 min resting
+        assertNull(app.openpad.session.walkKcal(2400, 1800, null))
+        assertNull(app.openpad.session.walkKcal(0, 1800, 80.0))
+    }
+
+    @Test fun `a walk uses your weight when known, else the treadmill's calories`() {
+        assertEquals(138, walk.withWeight(80.0).energy)
+        assertEquals(120, walk.withWeight(null).energy)
     }
 }

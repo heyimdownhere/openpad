@@ -90,7 +90,10 @@ treadmill firmware; KS Fit has no setting for it either.
 - [x] Settings: On (out + in) / Send only / Off
 - [x] Write each walk: session + steps + distance + calories, keyed by start time; back-fill past walks; delete with history
 - [x] On: goal bar uses today's total steps from Health Connect (foreground reads, every 5 min)
-- [ ] Check on the phone that Samsung Health shows OpenPad walks, and set OpenPad's priority for steps if the watch also counts treadmill steps
+- [x] Set OpenPad first in Health Connect's steps priority (2026-12-08; the day total went from 3,125 to 10,641)
+- [x] 0.4.0: calories from your Health Connect weight (ACSM walking equation) instead of the treadmill's default; each walk also saves active calories
+- [ ] Check on the phone that "Use my weight" grants READ_WEIGHT and WRITE_ACTIVE_CALORIES_BURNED and that OpenHealth's Active cal box picks up walks
+- [ ] Move OpenPad first for Distance and calories in Health Connect too
 
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)

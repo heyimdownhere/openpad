@@ -223,6 +223,15 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
                 app.openpad.health.HealthSync.OFF -> "Nothing is shared. On: send walks and read today's total steps. Send only: send walks."
             } + " Health Connect keeps everything on this phone.", Modifier.padding(top = 6.dp))
             if (ui.healthSync != app.openpad.health.HealthSync.OFF) {
+                val kg = ui.weightKg
+                Hint(when {
+                    !ui.weightAllowed -> "Calories come from the treadmill, which assumes an average weight. Allow OpenPad to read your weight for calories that fit you."
+                    kg == null -> "Calories come from the treadmill, which assumes an average weight. Add your weight in OpenHealth (or another app) and OpenPad will use it."
+                    else -> "Calories are worked out from your weight, " +
+                        (if (ui.unit == SpeedUnit.MPH) "%.0f lb".format(kg / 0.45359237) else "%.1f kg".format(kg)) +
+                        ", from Health Connect. Each walk also saves its active calories."
+                }, Modifier.padding(top = 8.dp))
+                if (!ui.weightAllowed) PadButton("Use my weight", { a.health(ui.healthSync) }, Modifier.fillMaxWidth().padding(top = 8.dp))
                 PadButton("Send all past walks", a.syncHealth, Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }

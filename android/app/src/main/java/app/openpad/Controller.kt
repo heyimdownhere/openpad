@@ -23,6 +23,7 @@ import app.openpad.data.DEFAULT_TILES
 import app.openpad.data.Tile
 import app.openpad.health.Health
 import app.openpad.health.HealthSync
+import app.openpad.session.withWeight
 import java.time.Instant
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
@@ -89,6 +90,9 @@ data class WalkUi(
     val healthAvailable: Boolean = false,
     /** Today's steps from Health Connect (all apps and devices), when sync is On. */
     val healthStepsToday: Long? = null,
+    /** Your weight from Health Connect (kg), used for calories; null = treadmill's figure. */
+    val weightKg: Double? = null,
+    val weightAllowed: Boolean = false,
 ) {
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
@@ -104,6 +108,8 @@ class Controller(private val app: Application) {
     val health = Health(app, log)
     private var healthSteps: Long? = null
     private var healthStepsDay = 0L
+    /** Health Connect lets OpenPad read your weight and save active calories. */
+    private var weightAllowed = false
 
     private val _ui = MutableStateFlow(WalkUi())
     val ui: StateFlow<WalkUi> = _ui.asStateFlow()
@@ -125,7 +131,8 @@ class Controller(private val app: Application) {
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
 
-    private val tracker = SessionTracker(onEnd = { s ->
+    private val tracker = SessionTracker(onEnd = { raw ->
+        val s = raw.withWeight(prefs.weightKg)
         lastSummary = s
         if (sessionIsDemo) { log.add("session.demo"); toast("Demo walk ended (not saved)"); return@SessionTracker }
         log.add("session.saved")
@@ -134,7 +141,7 @@ class Controller(private val app: Application) {
             runCatching { store.add(s) }.onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
             _history.value = runCatching { store.all() }.getOrDefault(_history.value)
             if (prefs.healthSync != HealthSync.OFF) {
-                runCatching { health.write(s) }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
+                runCatching { health.write(s, prefs.weightKg) }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
             }
         }
     })
@@ -158,7 +165,7 @@ class Controller(private val app: Application) {
 
     fun refresh() {
         val r = running()
-        val active = tracker.summary()
+        val active = tracker.summary()?.withWeight(prefs.weightKg)
         // An active walk isn't saved yet, so add its steps on top. With Health Connect
         // "On", today's total comes from it (phone, watch and saved walks).
         val today = startOfDay(now())
@@ -198,6 +205,8 @@ class Controller(private val app: Application) {
             healthSync = prefs.healthSync,
             healthAvailable = health.available,
             healthStepsToday = hc,
+            weightKg = prefs.weightKg,
+            weightAllowed = weightAllowed,
         )
     }
 
@@ -421,7 +430,7 @@ class Controller(private val app: Application) {
         scope.launch {
             val all = withContext(Dispatchers.IO) { runCatching { store.all() }.getOrDefault(emptyList()) }
             var ok = 0
-            for (s in all) runCatching { health.write(s); ok++ }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
+            for (s in all) runCatching { health.write(s, prefs.weightKg); ok++ }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
             log.add("hc.backfill", "walks" to all.size, "ok" to ok)
             toast(if (ok == all.size) "Sent ${all.size} walk${if (all.size == 1) "" else "s"} to Health Connect" else "Sent $ok of ${all.size} walks. See the log.")
             refreshHealthSteps()
@@ -430,8 +439,14 @@ class Controller(private val app: Application) {
 
     /** Read today's steps from Health Connect. Call while the app is visible (Android allows foreground reads only). */
     fun refreshHealthSteps() {
-        if (prefs.healthSync != HealthSync.BOTH || !health.available) return
+        if (prefs.healthSync == HealthSync.OFF || !health.available) return
         scope.launch {
+            // Your weight, for walk calories (kept in prefs for walks saved while in the background).
+            runCatching { health.latestWeightKg() }
+                .onSuccess { kg -> if (kg != null) prefs.weightKg = kg; log.add("hc.weight", "has" to (kg != null)) }
+                .onFailure { log.add("hc.error", "op" to "weight", "msg" to (it.message ?: "")) }
+            weightAllowed = runCatching { health.granted().containsAll(Health.WEIGHT) }.getOrDefault(false)
+            if (prefs.healthSync != HealthSync.BOTH) { refresh(); return@launch }
             val day = startOfDay(now())
             runCatching { health.stepsSince(Instant.ofEpochMilli(day)) }
                 .onSuccess { healthSteps = it; healthStepsDay = day; log.add("hc.read", "ok" to (it != null)) }

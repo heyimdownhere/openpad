@@ -109,6 +109,11 @@ class Prefs(context: Context) {
         get() = runCatching { HealthSync.valueOf(p.getString("health.sync", "OFF")!!) }.getOrDefault(HealthSync.OFF)
         set(v) = p.edit().putString("health.sync", v.name).apply()
 
+    /** Your weight (kg) as last read from Health Connect, so walks saved in the background still use it. */
+    var weightKg: Double?
+        get() = p.getFloat("weight.kg", 0f).toDouble().takeIf { it > 0 }
+        set(v) = p.edit().putFloat("weight.kg", (v ?: 0.0).toFloat()).apply()
+
     var listenPrivate: Boolean
         get() = p.getBoolean("listenPrivate", false)
         set(v) = p.edit().putBoolean("listenPrivate", v).apply()

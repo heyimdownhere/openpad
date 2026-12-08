@@ -33,7 +33,7 @@ class HealthPrivacyActivity : ComponentActivity() {
                     Text("OpenPad and Health Connect", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text("OpenPad has no internet access. Nothing it reads or writes leaves this phone.")
                     Text("Write: after each treadmill walk, OpenPad saves a walking session with its steps, distance, calories and time, so your other health apps can show it.")
-                    Text("Read (only when sync is On): today's total steps, to fill the daily goal bar. Nothing else is read.")
+                    Text("Read: your latest weight, to work out walk calories; and, only when sync is On, today's total steps for the daily goal bar. Nothing else is read.")
                     Text("Turn it off any time in OpenPad → Settings → Health Connect, or remove access in Health Connect.", color = pal.dim)
                     PadButton("Close", { finish() }, bg = pal.accent, fg = pal.onAccent)
                 }
