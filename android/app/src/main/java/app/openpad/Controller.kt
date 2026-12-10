@@ -70,6 +70,8 @@ data class WalkUi(
     val stateText: String = "Stopped",
     /** Paused mid-walk: ms until the walk saves on its own (null otherwise). */
     val saveInMs: Long? = null,
+    /** The paused walk is on hold: it waits for you instead of saving after a minute. */
+    val held: Boolean = false,
     val range: SpeedRange? = null,
     val alarm: Alarm? = null,
     val unit: SpeedUnit = SpeedUnit.MPH,
@@ -130,10 +132,15 @@ class Controller(private val app: Application) {
     private var stopJob: Job? = null
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
+    /** A held walk is kept here so it survives the app being closed. */
+    private val heldFile = File(app.filesDir, "held-walk.txt")
+    private var heldSaved = false
+    private fun dropHeld() { if (heldSaved) { heldFile.delete(); heldSaved = false } }
 
     private val tracker = SessionTracker(onEnd = { raw ->
         val s = raw.withWeight(prefs.weightKg)
         lastSummary = s
+        dropHeld()
         if (sessionIsDemo) { log.add("session.demo"); toast("Demo walk ended (not saved)"); return@SessionTracker }
         log.add("session.saved")
         toast("Walk saved")
@@ -148,6 +155,11 @@ class Controller(private val app: Application) {
 
     init {
         log.add("app.start", "v" to BuildConfig.VERSION_NAME, "android" to Build.VERSION.SDK_INT)
+        if (heldFile.exists()) {
+            val ok = runCatching { tracker.restore(heldFile.readText()) }.getOrDefault(false)
+            log.add("session.restore", "ok" to ok)
+            if (ok) heldSaved = true else heldFile.delete()
+        }
         tm.listenPrivate = prefs.listenPrivate
         tm.beltMoving = { speed > 0 }
         scope.launch { tm.state.collect { onState(it) } }
@@ -188,6 +200,7 @@ class Controller(private val app: Application) {
                 else -> "Stopped"
             },
             saveInMs = if (tracker.active && speed <= 0 && !r) tracker.msUntilSave() else null,
+            held = tracker.held,
             range = tm.range.value,
             alarm = alarm,
             unit = prefs.unit,
@@ -222,7 +235,7 @@ class Controller(private val app: Application) {
             }
             Conn.CONNECTING -> {}
         }
-        if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); tracker.end() }
+        if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); if (!tracker.held) tracker.end() }
         refresh()
     }
 
@@ -239,6 +252,7 @@ class Controller(private val app: Application) {
         val before = tracker.active
         tracker.update(reading)
         if (!before && tracker.active) { lastSummary = null; sessionIsDemo = tm.demo }
+        if (heldSaved && !tracker.held) { dropHeld(); log.add("session.resume") }
         refresh()
     }
 
@@ -351,6 +365,16 @@ class Controller(private val app: Application) {
         if (running()) return toast("Stop the belt first")
         log.add("session.savenow")
         if (tracker.end() == null) toast("Walk under 30 seconds: not saved")
+        refresh()
+    }
+
+    /** Keep the paused walk open so starting the belt again carries on the same walk. */
+    fun holdWalk() {
+        if (running()) return toast("Stop the belt first")
+        if (!tracker.hold()) return
+        log.add("session.hold")
+        if (!sessionIsDemo) runCatching { heldFile.writeText(tracker.snapshot() ?: ""); heldSaved = true }
+            .onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
         refresh()
     }
 

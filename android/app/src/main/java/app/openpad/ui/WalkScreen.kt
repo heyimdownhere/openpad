@@ -89,6 +89,7 @@ class WalkActions(
     val cancel: () -> Unit,
     val setLayout: (List<Tile>, Boolean) -> Unit,
     val saveNow: () -> Unit,
+    val hold: () -> Unit,
 )
 
 @Composable
@@ -137,8 +138,8 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
             }
         }
 
-        // Paused mid-walk: say so, count down to the automatic save, offer Finish now.
-        if (ui.sessionActive && !ui.running) PausedCard(ui.saveInMs, a.saveNow)
+        // Paused mid-walk: say so, count down to the automatic save, offer Hold and Finish.
+        if (ui.sessionActive && !ui.running) PausedCard(ui.saveInMs, ui.held, a.hold, a.saveNow)
 
         // presets: tap = go, long-press = edit
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,12 +433,12 @@ private fun PresetEditor(i: Int, start: Double, unit: SpeedUnit, range: SpeedRan
 }
 
 
-/** "Walk paused" card: countdown ring to the automatic save, and Finish to save now. */
+/** "Walk paused" card: countdown ring to the automatic save, Hold to stop the countdown, Finish to save now. */
 @Composable
-private fun PausedCard(saveInMs: Long?, finish: () -> Unit) {
+private fun PausedCard(saveInMs: Long?, held: Boolean, hold: () -> Unit, finish: () -> Unit) {
     val pal = LocalPal.current
     val left = saveInMs ?: 0L
-    val frac = (left.toFloat() / app.openpad.session.PAUSE_GRACE_MS).coerceIn(0f, 1f)
+    val frac = if (held) 1f else (left.toFloat() / app.openpad.session.PAUSE_GRACE_MS).coerceIn(0f, 1f)
     Row(
         Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(pal.panel)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -453,12 +454,14 @@ private fun PausedCard(saveInMs: Long?, finish: () -> Unit) {
                 drawArc(pal.accent, -90f, 360f * frac, false, tl, sz,
                     style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
             }
-            Text(if (saveInMs == null) "…" else fmtTime(((left + 999) / 1000).toInt()), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(when { held -> "❚❚"; saveInMs == null -> "…"; else -> fmtTime(((left + 999) / 1000).toInt()) },
+                fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
-            Text("Walk paused", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text("Saves to History on its own", fontSize = 13.sp, color = pal.dim)
+            Text(if (held) "Walk on hold" else "Walk paused", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(if (held) "Start the belt to carry on" else "Saves to History on its own", fontSize = 13.sp, color = pal.dim)
         }
+        if (!held) StepButton("Hold", hold, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "Hold this walk: don't save it, so you can carry on later")
         StepButton("Finish", finish, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "Finish and save this walk now")
     }
 }

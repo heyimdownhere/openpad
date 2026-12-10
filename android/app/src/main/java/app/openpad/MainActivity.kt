@@ -224,6 +224,7 @@ class MainActivity : ComponentActivity() {
                             settings = { page = Page.SETTINGS },
                             setLayout = c::setWalkLayout,
                             saveNow = c::saveNow,
+                            hold = c::holdWalk,
                             cancel = c::disconnect,
                         ))
                     } else {
@@ -236,7 +237,8 @@ class MainActivity : ComponentActivity() {
                             onPick = c::connect,
                             onDemo = c::startDemo,
                             onHistory = { page = Page.HISTORY },
-                            onSettings = { page = Page.SETTINGS })
+                            onSettings = { page = Page.SETTINGS },
+                            onFinishHeld = c::saveNow)
                     }
                 }
 

@@ -80,10 +80,20 @@ private fun Hint(text: String, modifier: Modifier = Modifier) {
 fun ConnectScreen(
     ui: WalkUi, scanning: Boolean, found: List<Found>,
     onConnectLast: () -> Unit, onScan: () -> Unit, onPick: (Found) -> Unit, onDemo: () -> Unit,
-    onHistory: () -> Unit, onSettings: () -> Unit,
+    onHistory: () -> Unit, onSettings: () -> Unit, onFinishHeld: () -> Unit,
 ) {
     val pal = LocalPal.current
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (ui.held) Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.panel).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Walk on hold", fontWeight = FontWeight.Bold)
+                Text("Connect and start the belt to carry on", fontSize = 13.sp, color = pal.dim)
+            }
+            TextButton(onClick = onFinishHeld) { Text("Finish", color = pal.accent, fontWeight = FontWeight.Bold) }
+        }
         Spacer(Modifier.weight(1f))
         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(84.dp).clip(RoundedCornerShape(20.dp)))
         Text("OpenPad", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 28.dp))

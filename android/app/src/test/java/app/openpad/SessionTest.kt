@@ -21,6 +21,33 @@ class SessionTest {
         assertNotNull(s.end()); assertEquals(1, ended.size); assertNull(s.msUntilSave())
     }
 
+    @Test fun `held walk does not save on its own and carries on when the belt restarts`() {
+        val ended = mutableListOf<Session>()
+        val s = SessionTracker(clock, 60_000) { ended += it }
+        for (i in 0..60) { t = i * 1000L; s.update(Reading(speed = 3.6, distance = i)) }
+        assertFalse("can't hold while walking", s.hold())
+        t = 61_000; s.update(Reading(speed = 0.0, distance = 60))
+        assertTrue(s.hold()); assertTrue(s.held); assertNull("no countdown on hold", s.msUntilSave())
+        t = 3 * 3600_000L; assertNull(s.tick()); s.update(Reading(speed = 0.0, distance = 0)); assertTrue(s.active)
+        assertTrue(ended.isEmpty())
+        // treadmill slept, so its counter restarted from 0
+        for (i in 1..30) { t = 3 * 3600_000L + i * 1000L; s.update(Reading(speed = 3.6, distance = i)) }
+        assertFalse("walking clears the hold", s.held)
+        t += 1000; s.update(Reading(speed = 0.0, distance = 30))
+        t += 60_000; val done = s.tick()!!
+        assertEquals(1, ended.size); assertEquals(91, done.seconds); assertEquals(90, done.distance)
+    }
+
+    @Test fun `held walk survives a snapshot and restore`() {
+        val a = SessionTracker(clock, 60_000)
+        for (i in 0..40) { t = i * 1000L; a.update(Reading(speed = 3.6, distance = i, steps = i * 2)) }
+        t = 41_000; a.update(Reading(speed = 0.0, distance = 40, steps = 80)); a.hold()
+        val b = SessionTracker(clock, 60_000)
+        assertTrue(b.restore(a.snapshot()!!))
+        assertTrue(b.held); assertEquals(a.summary(), b.summary())
+        assertFalse(SessionTracker(clock).restore("junk"))
+    }
+
     @Test fun `session starts on movement and ends after the grace period`() {
         val ended = mutableListOf<Session>()
         val s = SessionTracker(clock, 60_000) { ended += it }
