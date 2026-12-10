@@ -54,8 +54,15 @@ fun recordId(start: Long, kind: String) = "openpad-$start-$kind"
 class Health(private val ctx: Context, private val log: AppLog) {
     private val client by lazy { HealthConnectClient.getOrCreate(ctx) }
 
+    @Volatile private var availableNow: Boolean? = null
+
+    /** Whether Health Connect can be used (asked once, then cached; see [check]). */
     val available: Boolean
-        get() = HealthConnectClient.getSdkStatus(ctx) == HealthConnectClient.SDK_AVAILABLE
+        get() = availableNow ?: check()
+
+    /** Ask the system again (cheap, but not for every screen refresh). */
+    fun check(): Boolean =
+        (HealthConnectClient.getSdkStatus(ctx) == HealthConnectClient.SDK_AVAILABLE).also { availableNow = it }
 
     companion object {
         private val TYPES: List<KClass<out Record>> = listOf(

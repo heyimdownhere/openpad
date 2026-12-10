@@ -132,6 +132,8 @@ class Controller(private val app: Application) {
     private var alarm: Alarm? = null
     private var debounce: Job? = null
     private val pacer = PressPacer()
+    /** Ticks once a second while a walk is on (or the belt is starting): see [refresh]. */
+    private var ticker: Job? = null
     private var stopJob: Job? = null
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
@@ -171,13 +173,13 @@ class Controller(private val app: Application) {
         scope.launch { tm.data.collect { onData(it) } }
         scope.launch { tm.status.collect { onStatus(it) } }
         scope.launch { tm.range.collect { refresh() } }
-        scope.launch { while (true) { delay(1000); tracker.tick(); refresh() } }
         loadHistory()
         refresh()
     }
 
     private fun now() = System.currentTimeMillis()
     private fun running() = speed > 0 || now() - startedAt < 6000
+    private fun needsTick() = (tracker.active && !tracker.held) || running()
 
     fun refresh() {
         val r = running()
@@ -226,6 +228,16 @@ class Controller(private val app: Application) {
             weightKg = prefs.weightKg,
             weightAllowed = weightAllowed,
         )
+        // The walk time, the pause countdown, the auto-save and "Starting…" running out need
+        // a tick; an idle or paused-and-held app doesn't.
+        if (ticker?.isActive != true && needsTick()) ticker = scope.launch {
+            while (true) {
+                delay(1000)
+                tracker.tick()
+                refresh()
+                if (!needsTick()) break
+            }
+        }
     }
 
     fun toast(msg: String) { _toasts.tryEmit(msg) }
@@ -506,6 +518,9 @@ class Controller(private val app: Application) {
 
     /** Read today's steps from Health Connect. Call while the app is visible (Android allows foreground reads only). */
     fun refreshHealthSteps() {
+        // Health Connect can be installed or updated while OpenPad is in the background.
+        val was = health.available
+        if (health.check() != was) refresh()
         if (prefs.healthSync == HealthSync.OFF || !health.available) return
         scope.launch {
             // Your weight, for walk calories (kept in prefs for walks saved while in the background).

@@ -173,7 +173,7 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
 @Composable
 private fun GoalStrip(steps: Int, goal: Int) {
     val pal = LocalPal.current
-    val nf = NumberFormat.getIntegerInstance()
+    val nf = remember { NumberFormat.getIntegerInstance() }
     val f = if (goal > 0) (steps.toFloat() / goal).coerceIn(0f, 1f) else 0f
     val pct = if (goal > 0) (steps * 100L / goal).toInt() else 0
     Column(verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -223,10 +223,9 @@ private fun tileName(t: Tile) = when (t) {
     Tile.CADENCE -> "Cadence (steps/min)"; Tile.GOAL_LEFT -> "Steps to goal"; Tile.CLOCK -> "Clock"
 }
 
-private fun tileView(t: Tile, ui: WalkUi, clock: String): TileView {
+private fun tileView(t: Tile, ui: WalkUi, clock: String, nf: NumberFormat): TileView {
     val s = ui.summary
     val u = ui.unit
-    val nf = NumberFormat.getIntegerInstance()
     return when (t) {
         Tile.SPEED -> TileView("SPEED", fmtSpeed(ui.speed, u), u.speed)
         Tile.TIME -> TileView("TIME", fmtTime(s?.seconds), null)
@@ -252,7 +251,8 @@ private fun Stats(ui: WalkUi, modifier: Modifier) {
         val fmt = remember { android.text.format.DateFormat.getTimeFormat(ctx) }
         produceState(fmt.format(java.util.Date())) { while (true) { delay(5_000); value = fmt.format(java.util.Date()) } }.value
     } else ""
-    val views = ui.tiles.map { tileView(it, ui, clock) }
+    val nf = remember { NumberFormat.getIntegerInstance() }
+    val views = ui.tiles.map { tileView(it, ui, clock, nf) }
     Column(modifier) {
         views.firstOrNull()?.let { h ->
             Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {

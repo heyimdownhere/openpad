@@ -254,10 +254,12 @@ class MainActivity : ComponentActivity() {
                     } else {
                         val scanning by c.scanner.scanning.collectAsStateWithLifecycle()
                         val found by c.scanner.found.collectAsStateWithLifecycle()
+                        val timedOut by c.scanner.timedOut.collectAsStateWithLifecycle()
                         DisposableEffect(Unit) { onDispose { c.scanner.stop() } }
-                        ConnectScreen(ui, scanning, found,
+                        ConnectScreen(ui, scanning, timedOut, found,
                             onConnectLast = { withBluetooth { c.connectLast() } },
                             onScan = { withBluetooth { c.scanner.start() } },
+                            onStopScan = { c.scanner.stop() },
                             onPick = c::connect,
                             onDemo = c::startDemo,
                             onHistory = { page = Page.HISTORY },

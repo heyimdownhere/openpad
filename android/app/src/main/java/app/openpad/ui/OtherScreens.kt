@@ -78,8 +78,8 @@ private fun Hint(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun ConnectScreen(
-    ui: WalkUi, scanning: Boolean, found: List<Found>,
-    onConnectLast: () -> Unit, onScan: () -> Unit, onPick: (Found) -> Unit, onDemo: () -> Unit,
+    ui: WalkUi, scanning: Boolean, timedOut: Boolean, found: List<Found>,
+    onConnectLast: () -> Unit, onScan: () -> Unit, onStopScan: () -> Unit, onPick: (Found) -> Unit, onDemo: () -> Unit,
     onHistory: () -> Unit, onSettings: () -> Unit, onFinishHeld: () -> Unit,
 ) {
     val pal = LocalPal.current
@@ -98,17 +98,23 @@ fun ConnectScreen(
         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(84.dp).clip(RoundedCornerShape(20.dp)))
         Text("OpenPad", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 28.dp))
 
-        if (ui.hasLastDevice && !scanning) {
+        val listing = scanning || timedOut // searching, or a search that ran out of time
+        if (ui.hasLastDevice && !listing) {
             PadButton("Connect to ${ui.lastDeviceName ?: "treadmill"}", onConnectLast, Modifier.fillMaxWidth(),
                 bg = pal.accent, fg = pal.onAccent, height = 80.dp, fontSize = 20.sp, weight = FontWeight.ExtraBold, radius = 20.dp)
             TextButton(onClick = onScan, modifier = Modifier.padding(top = 8.dp)) { Text("Find a different treadmill", color = pal.dim) }
-        } else if (!scanning) {
+        } else if (!listing) {
             PadButton("Find treadmill", onScan, Modifier.fillMaxWidth(), bg = pal.accent, fg = pal.onAccent,
                 height = 80.dp, fontSize = 22.sp, weight = FontWeight.ExtraBold, radius = 20.dp)
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+            if (scanning) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = pal.accent)
                 Text("  Looking for treadmills…", color = pal.dim)
+            } else Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                // The search stops by itself after 30 s (it's hard on the battery).
+                Text(if (found.isEmpty()) "No treadmill found" else "Stopped looking", color = pal.dim, modifier = Modifier.weight(1f))
+                TextButton(onClick = onScan) { Text("Search again", color = pal.accent, fontWeight = FontWeight.Bold) }
+                if (ui.hasLastDevice) TextButton(onClick = onStopScan) { Text("Back", color = pal.dim) }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 for (f in found) {
