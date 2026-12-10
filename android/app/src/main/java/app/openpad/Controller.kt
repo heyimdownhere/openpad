@@ -131,6 +131,7 @@ class Controller(private val app: Application) {
     private var lastSummary: Session? = null
     private var alarm: Alarm? = null
     private var debounce: Job? = null
+    private val pacer = PressPacer()
     private var stopJob: Job? = null
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
@@ -330,6 +331,7 @@ class Controller(private val app: Application) {
     // ---------- controls ----------
     fun emergencyStop() {
         debounce?.cancel()
+        pacer.reset()
         stopHoldUntil = now() + 5000
         startedAt = 0; touchedAt = 0
         tm.remote.reset()
@@ -394,7 +396,10 @@ class Controller(private val app: Application) {
         refresh()
     }
 
-    fun setTarget(kmh: Double, immediate: Boolean = false) {
+    /** Set the belt's target. The rail waits for the drag to settle (250 ms); presets and fixes go at once. */
+    fun setTarget(kmh: Double, immediate: Boolean = false) = changeSpeed(kmh, if (immediate) 0 else 250)
+
+    private fun changeSpeed(kmh: Double, wait: Long) {
         if (now() < stopHoldUntil) return
         val t = clampSpeed(kmh, tm.range.value)
         target = t
@@ -402,9 +407,10 @@ class Controller(private val app: Application) {
         refresh()
         debounce?.cancel()
         debounce = scope.launch {
-            if (!immediate) delay(250)
+            if (wait > 0) delay(wait)
             // Sent in its own coroutine so a later debounce can't cancel a command mid-flight.
             scope.launch {
+                if (now() < stopHoldUntil) return@launch // STOP came in between: never send a speed after it
                 try { tm.setSpeed(t) } catch (e: CommandException) {
                     if (e.message != "cancelled by stop" && e.message != "superseded") toast("Speed: ${e.message}")
                 }
@@ -412,9 +418,11 @@ class Controller(private val app: Application) {
         }
     }
 
+    /** − / +: a single press goes out at once; a quick run of presses sends where it ends. */
     fun nudge(dir: Int) {
+        if (now() < stopHoldUntil) return
         val u = _ui.value
-        setTarget(stepSpeed(target ?: speed.takeIf { it > 0 } ?: u.effectiveRange.min, dir, prefs.unit, tm.range.value))
+        changeSpeed(stepSpeed(target ?: speed.takeIf { it > 0 } ?: u.effectiveRange.min, dir, prefs.unit, tm.range.value), pacer.delayFor())
     }
 
     fun preset(i: Int) {
