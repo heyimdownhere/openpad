@@ -5,7 +5,7 @@ import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 const $ = (id) => document.getElementById(id);
 const log = createLog();
 log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });

@@ -34,8 +34,8 @@ android {
         applicationId = "app.openpad"
         minSdk = 33 // Android 13: modern Bluetooth APIs only
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.4.4"
+        versionCode = 14
+        versionName = "0.4.5"
     }
 
     signingConfigs {
@@ -92,12 +92,13 @@ android {
     }
 
     packaging {
-        // kotlin_builtins are only read by kotlin-reflect (not used); META-INF/androidx holds
-        // the libraries' license and version files, which nothing reads at run time.
+        // kotlin_builtins are only read by kotlin-reflect (not used). The libraries' license
+        // texts (META-INF/androidx, AL2.0, LGPL2.1) stay in the APK: Apache 2.0 asks for them.
         resources.excludes += setOf(
-            "/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.version", "DebugProbesKt.bin", "kotlin-tooling-metadata.json",
-            "kotlin/**.kotlin_builtins", "/META-INF/androidx/**",
+            "/META-INF/*.version", "DebugProbesKt.bin", "kotlin-tooling-metadata.json",
+            "kotlin/**.kotlin_builtins",
         )
+        resources.pickFirsts += setOf("/META-INF/{AL2.0,LGPL2.1}")
     }
 
     testOptions {
