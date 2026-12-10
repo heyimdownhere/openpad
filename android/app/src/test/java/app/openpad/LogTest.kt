@@ -47,4 +47,47 @@ class LogTest {
         assertEquals(500, all.size)
         assertEquals("20", all[0].detail[0].second)
     }
+
+    @Test fun `file log - earlier runs load in the background, new lines are appended`() {
+        val f = java.io.File.createTempFile("openpad-log", ".txt").apply { deleteOnExit() }
+        f.writeText((1..600).joinToString("\n") { "+$it.0s old.line" })
+        var t = 0L
+        val log = AppLog(f) { t += 100; t }
+        log.add("new.one", "n" to 1)
+        log.awaitIdle()
+        val text = log.text()
+        assertTrue(text.startsWith("+101.0s old.line"))      // older lines trimmed to the last 500
+        assertTrue(text.endsWith("\n\n+0.1s new.one n=1"))   // this run after a blank line
+        assertEquals(500, f.readLines().count { it.contains("old.line") }) // file trimmed once at start-up
+
+        log.flush(); log.awaitIdle()
+        assertEquals("+0.1s new.one n=1", f.readLines().last())
+        log.add("new.two"); log.flush(); log.awaitIdle()
+        assertEquals(listOf("+0.1s new.one n=1", "+0.2s new.two"), f.readLines().takeLast(2))
+        assertEquals(text + "\n+0.2s new.two", log.text())
+
+        // The next start reads back what this run wrote.
+        val next = AppLog(f) { 0L }
+        next.awaitIdle()
+        assertTrue(next.text().endsWith("+0.1s new.one n=1\n+0.2s new.two"))
+    }
+
+    @Test fun `file log - clear removes earlier runs and the file`() {
+        val f = java.io.File.createTempFile("openpad-log", ".txt").apply { deleteOnExit() }
+        f.writeText("+1.0s old.line\n")
+        val log = AppLog(f) { 0L }
+        log.clear()
+        log.awaitIdle()
+        assertEquals("", log.text())
+        assertFalse(f.exists())
+        log.add("after.clear"); log.flush(); log.awaitIdle()
+        assertEquals(listOf("+0.0s after.clear"), f.readLines())
+    }
+
+    @Test fun `version goes up when the text changes`() {
+        val log = mk()
+        val v0 = log.version
+        log.add("a.b")
+        assertTrue(log.version > v0)
+    }
 }

@@ -46,20 +46,25 @@ private fun clean(detail: Array<out Pair<String, Any?>>): List<Pair<String, Stri
 private fun fmtNum(d: Double) = if (d == Math.floor(d) && !d.isInfinite()) d.toLong().toString() else d.toString()
 
 /**
- * @param file where the ring buffer is persisted (null = memory only, for tests)
+ * @param file where the log is kept (null = memory only, for tests). It's read and trimmed
+ *   once, on the log thread at start-up; after that new lines are only appended to it.
  * @param now monotonic clock in ms
  */
 class AppLog(private val file: File? = null, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private val t0 = now()
     private val entries = ArrayDeque<LogEntry>()
+    private val unsaved = ArrayList<LogEntry>() // added but not yet in the file
     private val io = if (file != null) Executors.newSingleThreadScheduledExecutor { Thread(it, "log").apply { isDaemon = true } } else null
     @Volatile private var saveQueued = false
-    private var previous: String = "" // text from earlier runs, loaded once
+    @Volatile private var previous: String = "" // text from earlier runs, loaded once (log thread)
+    private var appended = 0 // lines appended since the file was last rewritten (log thread only)
+
+    /** Goes up whenever the text changes, so a view can tell when to refresh. */
+    @Volatile var version = 0L
+        private set
 
     init {
-        file?.takeIf { it.exists() }?.let { f ->
-            previous = runCatching { f.readText() }.getOrDefault("").lines().takeLast(MAX_ENTRIES).joinToString("\n").trim()
-        }
+        io?.execute { load() }
     }
 
     fun add(event: String, vararg detail: Pair<String, Any?>) {
@@ -68,6 +73,8 @@ class AppLog(private val file: File? = null, private val now: () -> Long = { Sys
         synchronized(this) {
             entries.addLast(entry)
             while (entries.size > MAX_ENTRIES) entries.removeFirst()
+            if (io != null) unsaved.add(entry)
+            version++
         }
         scheduleSave()
     }
@@ -82,8 +89,9 @@ class AppLog(private val file: File? = null, private val now: () -> Long = { Sys
     }
 
     fun clear() {
-        synchronized(this) { entries.clear(); previous = "" }
-        io?.execute { file?.delete() }
+        synchronized(this) { entries.clear(); unsaved.clear(); previous = ""; version++ }
+        // Also clears what an unfinished start-up load would bring back (same thread, in order).
+        io?.execute { previous = ""; appended = 0; file?.delete() }
     }
 
     private fun scheduleSave() {
@@ -95,11 +103,37 @@ class AppLog(private val file: File? = null, private val now: () -> Long = { Sys
 
     fun flush() { io?.execute { save() } }
 
+    /** Wait until the log thread has finished what's queued so far (tests). */
+    fun awaitIdle() { io?.submit {}?.get(5, TimeUnit.SECONDS) }
+
+    /** Start-up, on the log thread: keep the last [MAX_ENTRIES] lines of earlier runs, and trim the file to them. */
+    private fun load() {
+        val f = file ?: return
+        if (!f.exists()) return
+        val prev = runCatching { f.readText() }.getOrDefault("").lines().takeLast(MAX_ENTRIES).joinToString("\n").trim()
+        previous = prev
+        synchronized(this) { version++ }
+        rewrite(f, if (prev.isEmpty()) "" else prev + "\n\n")
+    }
+
+    /** Append the new lines. A long run is rewritten (trimmed) now and then so the file stays small. */
     private fun save() {
         val f = file ?: return
+        val lines = synchronized(this) { unsaved.toList().also { unsaved.clear() } }
+        if (lines.isEmpty()) return
+        appended += lines.size
+        if (appended > MAX_ENTRIES * 4) {
+            appended = 0
+            rewrite(f, text() + "\n")
+        } else {
+            runCatching { f.appendText(lines.joinToString("") { it.line() + "\n" }) }
+        }
+    }
+
+    private fun rewrite(f: File, text: String) {
         runCatching {
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(text())
+            tmp.writeText(text)
             tmp.renameTo(f)
         }
     }
