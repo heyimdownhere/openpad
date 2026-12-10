@@ -179,6 +179,24 @@ class MainActivity : ComponentActivity() {
                 .onSuccess { c.toast("Log saved") }.onFailure { c.toast("Couldn't save") }
         }
 
+        // Made once: a new holder on every recomposition (each BLE packet) would redraw the walk screen.
+        val walkActions = remember {
+            WalkActions(
+                main = c::mainButton,
+                nudge = c::nudge,
+                setTarget = { c.setTarget(it) },
+                preset = c::preset,
+                savePreset = c::savePreset,
+                defaultPreset = c::resetPreset,
+                history = { page = Page.HISTORY },
+                settings = { page = Page.SETTINGS },
+                setLayout = c::setWalkLayout,
+                saveNow = c::saveNow,
+                hold = c::holdWalk,
+                cancel = c::disconnect,
+            )
+        }
+
         OpenPadTheme(pal) {
             Box(Modifier.fillMaxSize().background(pal.bg).safeDrawingPadding()) {
                 when (page) {
@@ -191,43 +209,34 @@ class MainActivity : ComponentActivity() {
                     Page.SETTINGS -> {
                         var logText by remember { mutableStateOf(c.log.text()) }
                         LaunchedEffect(Unit) { while (true) { delay(2000); logText = c.log.text() } }
-                        SettingsScreen(ui, logText, BuildConfig.VERSION_NAME, SettingsActions(
-                            back = { page = null },
-                            unit = c::setUnit,
-                            theme = c::setTheme,
-                            stepGoal = c::setStepGoal,
-                            fineRemote = c::setFineRemote,
-                            copyLog = {
-                                getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))
-                                c.toast("Log copied")
-                            },
-                            saveLog = { saveLog.launch("openpad-log.txt") },
-                            clearLog = { c.log.clear(); logText = "" },
-                            listen = c::setListenPrivate,
-                            readErrorCode = c::readErrorCode,
-                            readAutoMode = c::readAutoMode,
-                            health = ::chooseHealth,
-                            syncHealth = c::syncAllWalks,
-                            disconnect = c::disconnect,
-                            forget = c::forgetDevice,
-                        ))
+                        // Made once: a new holder on every recomposition would redraw the whole screen.
+                        val actions = remember {
+                            SettingsActions(
+                                back = { page = null },
+                                unit = c::setUnit,
+                                theme = c::setTheme,
+                                stepGoal = c::setStepGoal,
+                                fineRemote = c::setFineRemote,
+                                copyLog = {
+                                    getSystemService(ClipboardManager::class.java)
+                                        .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))
+                                    c.toast("Log copied")
+                                },
+                                saveLog = { saveLog.launch("openpad-log.txt") },
+                                clearLog = { c.log.clear(); logText = "" },
+                                listen = c::setListenPrivate,
+                                readErrorCode = c::readErrorCode,
+                                readAutoMode = c::readAutoMode,
+                                health = ::chooseHealth,
+                                syncHealth = c::syncAllWalks,
+                                disconnect = c::disconnect,
+                                forget = c::forgetDevice,
+                            )
+                        }
+                        SettingsScreen(ui, logText, BuildConfig.VERSION_NAME, actions)
                     }
                     null -> if (ui.wanted || ui.connected) {
-                        WalkScreen(ui, WalkActions(
-                            main = c::mainButton,
-                            nudge = c::nudge,
-                            setTarget = { c.setTarget(it) },
-                            preset = c::preset,
-                            savePreset = c::savePreset,
-                            defaultPreset = c::resetPreset,
-                            history = { page = Page.HISTORY },
-                            settings = { page = Page.SETTINGS },
-                            setLayout = c::setWalkLayout,
-                            saveNow = c::saveNow,
-                            hold = c::holdWalk,
-                            cancel = c::disconnect,
-                        ))
+                        WalkScreen(ui, walkActions)
                     } else {
                         val scanning by c.scanner.scanning.collectAsStateWithLifecycle()
                         val found by c.scanner.found.collectAsStateWithLifecycle()
