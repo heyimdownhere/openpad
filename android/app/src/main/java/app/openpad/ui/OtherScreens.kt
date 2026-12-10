@@ -281,6 +281,7 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
                 Text(logText.ifBlank { "(empty)" }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, softWrap = false)
             }
         }
+        Hint("Shows the latest 100 lines. Copy and Save… get the whole log.", Modifier.padding(top = 6.dp))
 
         Section("Developer")
         Hint("Listen-only: records what the treadmill sends on KingSmith's extra Bluetooth services into the log. OpenPad never writes to them. Takes effect on the next connect.")

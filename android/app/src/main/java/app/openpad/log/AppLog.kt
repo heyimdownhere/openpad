@@ -88,6 +88,9 @@ class AppLog(private val file: File? = null, private val now: () -> Long = { Sys
         return all.lines().takeLast(MAX_ENTRIES + 20).joinToString("\n").trim()
     }
 
+    /** The last [n] lines of [text]. */
+    fun tail(n: Int): String = text().lines().takeLast(n).joinToString("\n")
+
     fun clear() {
         synchronized(this) { entries.clear(); unsaved.clear(); previous = ""; version++ }
         // Also clears what an unfinished start-up load would bring back (same thread, in order).

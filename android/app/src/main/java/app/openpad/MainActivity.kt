@@ -59,9 +59,14 @@ import app.openpad.ui.SettingsScreen
 import app.openpad.ui.WalkActions
 import app.openpad.ui.WalkScreen
 import app.openpad.ui.palFor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
+
+/** Log lines shown in Settings; Copy and Save… get the whole log. */
+private const val LOG_LINES = 100
 
 class MainActivity : ComponentActivity() {
     private val controller get() = (application as OpenPadApp).controller
@@ -207,8 +212,17 @@ class MainActivity : ComponentActivity() {
                             onExport = { saveCsv.launch("openpad-${LocalDate.now()}.csv") })
                     }
                     Page.SETTINGS -> {
-                        var logText by remember { mutableStateOf(c.log.text()) }
-                        LaunchedEffect(Unit) { while (true) { delay(2000); logText = c.log.text() } }
+                        // The latest lines only, rebuilt (off the main thread) when the log has changed.
+                        val first = remember { c.log.version to c.log.tail(LOG_LINES) }
+                        var logText by remember { mutableStateOf(first.second) }
+                        LaunchedEffect(Unit) {
+                            var seen = first.first
+                            while (true) {
+                                delay(2000)
+                                val v = c.log.version
+                                if (v != seen) { seen = v; logText = withContext(Dispatchers.Default) { c.log.tail(LOG_LINES) } }
+                            }
+                        }
                         // Made once: a new holder on every recomposition would redraw the whole screen.
                         val actions = remember {
                             SettingsActions(
