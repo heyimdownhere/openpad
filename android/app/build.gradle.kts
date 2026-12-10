@@ -86,8 +86,18 @@ android {
         includeInBundle = false
     }
 
+    // The app is English only: drop the libraries' translations (~117 KB).
+    androidResources {
+        localeFilters += listOf("en")
+    }
+
     packaging {
-        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.version", "DebugProbesKt.bin", "kotlin-tooling-metadata.json")
+        // kotlin_builtins are only read by kotlin-reflect (not used); META-INF/androidx holds
+        // the libraries' license and version files, which nothing reads at run time.
+        resources.excludes += setOf(
+            "/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.version", "DebugProbesKt.bin", "kotlin-tooling-metadata.json",
+            "kotlin/**.kotlin_builtins", "/META-INF/androidx/**",
+        )
     }
 
     testOptions {
