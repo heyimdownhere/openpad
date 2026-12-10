@@ -184,6 +184,15 @@ you use the physical remote:
 
 The app's UI follows these events, so the remote and the phone stay in sync.
 
+**Remote presses.** Both apps tell the remote's speed changes apart from their
+own (`RemoteWatch.kt` ⇄ `web/js/remote.js`). A `0x05` target that OpenPad
+didn't send recently, and that isn't on the way to one it sent, is a press:
+logged as `remote.press src=status from=… to=…` (km/h). If the treadmill sends
+no such event, the belt moving away from OpenPad's target while OpenPad sent
+nothing is logged as `remote.press src=data dir=up|down` (log only, never acted
+on). Each saved walk adds `remote.walk presses=n`. Whether the C2S sends `0x05`
+for remote presses is still to be checked on the treadmill.
+
 ---
 
 ## 5. App design

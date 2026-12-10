@@ -57,6 +57,8 @@ const tracker = new SessionTracker({
   onEnd: async (s) => {
     ui.lastSummary = s;
     localStorage.removeItem(HELD_KEY);
+    const presses = tm.remote.takeCount();
+    if (presses) log.add('remote.walk', { presses });
     log.add('session.saved');
     releaseWake();
     try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
@@ -166,6 +168,7 @@ async function emergencyStop() {
   clearTimeout(speedTimer);
   stopHoldUntil = Date.now() + 5000;
   ui.startedAt = 0; ui.touchedAt = 0;
+  tm.remote.reset();
   // A STOP is already on its way or was accepted and the belt is slowing
   // (the C2S takes ~10 s): sending more only gets "not permitted" back.
   if (stopping || Date.now() < stoppingUntil) {
@@ -330,6 +333,7 @@ tm.addEventListener('gaveup', () => {
   render();
 });
 tm.addEventListener('state', ({ detail: { state } }) => {
+  if (state !== 'connected') tm.remote.reset();
   if (state === 'connected') {
     $('banner').hidden = true;
     if (ui.view === 'connect') show('walk');
@@ -350,6 +354,7 @@ tm.addEventListener('data', ({ detail: d }) => {
   if (d.speed != null) {
     ui.speed = d.speed;
     if (d.speed === 0) stoppingUntil = 0;
+    if (Date.now() >= stoppingUntil) tm.remote.onSpeed(d.speed);
     if (Date.now() - ui.touchedAt > 2000) ui.target = d.speed > 0 ? d.speed : ui.target;
   }
   const before = tracker.current;
@@ -360,9 +365,12 @@ tm.addEventListener('data', ({ detail: d }) => {
 });
 
 tm.addEventListener('status', ({ detail: ev }) => {
-  if (ev.type === 'stopped' || ev.type === 'paused') ui.startedAt = 0;
-  if (ev.type === 'started') { ui.startedAt = Date.now(); stoppingUntil = 0; }
-  if (ev.type === 'targetSpeed' && Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
+  if (ev.type === 'stopped' || ev.type === 'paused') { ui.startedAt = 0; tm.remote.reset(); }
+  if (ev.type === 'started') { ui.startedAt = Date.now(); stoppingUntil = 0; tm.remote.started(); }
+  if (ev.type === 'targetSpeed') {
+    const press = tm.remote.onTarget(ev.speed);
+    if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
+  }
   render();
 });
 

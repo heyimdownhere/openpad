@@ -141,6 +141,7 @@ class Controller(private val app: Application) {
         val s = raw.withWeight(prefs.weightKg)
         lastSummary = s
         dropHeld()
+        tm.remote.takeCount().let { if (it > 0) log.add("remote.walk", "presses" to it) }
         if (sessionIsDemo) { log.add("session.demo"); toast("Demo walk ended (not saved)"); return@SessionTracker }
         log.add("session.saved")
         toast("Walk saved")
@@ -235,6 +236,7 @@ class Controller(private val app: Application) {
             }
             Conn.CONNECTING -> {}
         }
+        if (state != Conn.CONNECTED) tm.remote.reset()
         if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); if (!tracker.held) tracker.end() }
         refresh()
     }
@@ -247,6 +249,7 @@ class Controller(private val app: Application) {
         d.speed?.let {
             speed = it
             if (it == 0.0) stoppingUntil = 0
+            if (now() >= stoppingUntil) tm.remote.onSpeed(it)
             if (now() - touchedAt > 2000) target = if (it > 0) it else target
         }
         val before = tracker.active
@@ -258,9 +261,12 @@ class Controller(private val app: Application) {
 
     private fun onStatus(ev: Status) {
         when (ev) {
-            is Status.Stopped, Status.Paused -> startedAt = 0
-            Status.Started -> { startedAt = now(); stoppingUntil = 0 }
-            is Status.TargetSpeed -> if (now() - touchedAt > 2000) target = ev.kmh
+            is Status.Stopped, Status.Paused -> { startedAt = 0; tm.remote.reset() }
+            Status.Started -> { startedAt = now(); stoppingUntil = 0; tm.remote.started() }
+            is Status.TargetSpeed -> {
+                val press = tm.remote.onTarget(ev.kmh)
+                if (press != null || now() - touchedAt > 2000) target = ev.kmh
+            }
             else -> {}
         }
         refresh()
@@ -317,6 +323,7 @@ class Controller(private val app: Application) {
         debounce?.cancel()
         stopHoldUntil = now() + 5000
         startedAt = 0; touchedAt = 0
+        tm.remote.reset()
         // A STOP is already on its way or was accepted and the belt is slowing
         // (the C2S takes ~10 s): sending more only gets "not permitted" back.
         if (stopJob?.isActive == true || now() < stoppingUntil) {

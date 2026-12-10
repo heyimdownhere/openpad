@@ -1,6 +1,7 @@
 // Web Bluetooth connection to an FTMS treadmill.
 // Emits: 'state' {state}, 'data' {...reading}, 'status' {...event}, 'range' {...}
-import { UUID, OP, cmd, toHex, parseTreadmillData, parseSpeedRange, parseControlResponse, parseStatus } from './parse.js';
+import { UUID, OP, cmd, toHex, parseTreadmillData, parseSpeedRange, parseControlResponse, parseStatus, clampSpeed } from './parse.js';
+import { RemoteWatch } from './remote.js';
 
 const CMD_TIMEOUT = 3000;
 
@@ -33,6 +34,7 @@ export class Treadmill extends EventTarget {
     this.attempt = 0;
     this.lostAt = 0; // when the link dropped; 0 while connected
     this.beltMoving = () => false; // set by the app: keep retrying while the belt moves
+    this.remote = new RemoteWatch(log); // remote presses vs OpenPad's own changes (fed by the app)
   }
 
   static get supported() { return !!globalThis.navigator?.bluetooth; }
@@ -260,5 +262,9 @@ export class Treadmill extends EventTarget {
     }
     throw last || new Error('stop failed');
   }
-  setSpeed(kmh) { return this.command(cmd.setSpeed(kmh, this.range)); }
+  setSpeed(kmh) {
+    const v = clampSpeed(kmh, this.range);
+    this.remote.sent(v);
+    return this.command(cmd.setSpeed(v, this.range)).catch((e) => { this.remote.failed(v); throw e; });
+  }
 }

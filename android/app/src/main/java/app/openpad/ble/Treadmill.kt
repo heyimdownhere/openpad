@@ -16,6 +16,8 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import app.openpad.ftms.Cmd
+import app.openpad.ftms.ControlResponse
+import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.Status
 import app.openpad.ftms.Supplement
@@ -307,7 +309,15 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     }
 
     suspend fun start() = cp.command(Cmd.start())
-    suspend fun setSpeed(kmh: Double) = cp.command(Cmd.setSpeed(kmh, _range.value))
+    /** Tells the remote's speed changes apart from OpenPad's (fed by Controller, which owns the belt state). */
+    val remote = RemoteWatch(log)
+
+    suspend fun setSpeed(kmh: Double): ControlResponse {
+        val r = _range.value
+        val v = clampSpeed(kmh, r)
+        remote.sent(v)
+        try { return cp.command(Cmd.setSpeed(v, r)) } catch (e: CommandException) { remote.failed(v); throw e }
+    }
     suspend fun stop(): String = cp.stop()
 
     // ---------------- Demo mode ----------------
