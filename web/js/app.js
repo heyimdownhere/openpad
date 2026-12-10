@@ -5,7 +5,7 @@ import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const $ = (id) => document.getElementById(id);
 const log = createLog();
 log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });
@@ -56,12 +56,38 @@ document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('clic
 const tracker = new SessionTracker({
   onEnd: async (s) => {
     ui.lastSummary = s;
+    localStorage.removeItem(HELD_KEY);
     log.add('session.saved');
     releaseWake();
     try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
   },
 });
-setInterval(() => { tracker.tick(); render(); }, 5000);
+setInterval(() => { tracker.tick(); render(); }, 1000);
+
+// A held walk is kept in localStorage so it survives the page being closed.
+const HELD_KEY = 'openpad.heldWalk';
+if (localStorage.getItem(HELD_KEY)) {
+  const ok = tracker.restore(localStorage.getItem(HELD_KEY));
+  log.add('session.restore', { ok });
+  if (!ok) localStorage.removeItem(HELD_KEY);
+}
+function holdWalk() {
+  if (running()) return toast('Stop the belt first');
+  if (!tracker.hold()) return;
+  log.add('session.hold');
+  localStorage.setItem(HELD_KEY, tracker.snapshot());
+  render();
+}
+function finishWalk() {
+  if (!tracker.current) return;
+  if (running()) return toast('Stop the belt first');
+  log.add('session.savenow');
+  if (!tracker.end()) { localStorage.removeItem(HELD_KEY); toast('Walk under 30 seconds: not saved'); }
+  render();
+}
+$('b-hold').addEventListener('click', () => { buzz(); holdWalk(); });
+$('b-finish').addEventListener('click', () => { buzz(); finishWalk(); });
+$('b-finish-held').addEventListener('click', () => { buzz(); finishWalk(); });
 
 // ---------- wake lock ----------
 let wake = null;
@@ -92,6 +118,15 @@ function render() {
   main.textContent = isRunning ? 'STOP' : 'START';
   main.className = 'btn huge ' + (isRunning ? 'stop' : 'go');
   $('state').textContent = ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.current ? 'Paused' : 'Stopped';
+
+  // Paused mid-walk: count down to the automatic save, offer Hold and Finish.
+  const held = tracker.held;
+  $('paused').hidden = !tracker.current || isRunning;
+  $('paused-title').textContent = held ? 'Walk on hold' : 'Walk paused';
+  const left = tracker.msUntilSave();
+  $('paused-text').textContent = held ? 'Start the belt to carry on' : `Saves to History in ${fmtTime(Math.ceil((left ?? 0) / 1000))}`;
+  $('b-hold').hidden = held;
+  $('held').hidden = !held;
 
   const connected = tm.state === 'connected';
   $('dot').className = 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : '');
@@ -319,6 +354,7 @@ tm.addEventListener('data', ({ detail: d }) => {
   }
   const before = tracker.current;
   tracker.update(ui.reading);
+  if (!tracker.held && tracker.current && localStorage.getItem(HELD_KEY)) { localStorage.removeItem(HELD_KEY); log.add('session.resume'); }
   if (!before && tracker.current) { ui.lastSummary = null; holdWake(); }
   render();
 });

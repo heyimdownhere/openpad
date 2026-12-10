@@ -92,6 +92,11 @@ button { font: inherit; color: inherit; }
 .slider.idle .bottom { color: var(--dim); }
 .slider[aria-disabled="true"] { opacity: .4; }
 
+.paused { display: flex; align-items: center; gap: 8px; background: var(--panel); border-radius: 18px; padding: 10px 10px 10px 16px; }
+.paused[hidden] { display: none; }
+.paused .grow { flex: 1; display: flex; flex-direction: column; }
+.paused .hint { font-size: .85rem; }
+.paused .btn { min-height: 48px; padding: 0 16px; background: var(--panel-2); font-weight: 700; }
 .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .preset { height: 56px; font-size: 1.25rem; font-weight: 800; }
 .preset.on { background: var(--accent); color: var(--on-accent); }

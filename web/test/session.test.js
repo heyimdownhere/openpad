@@ -59,3 +59,32 @@ test('CSV export and totals', () => {
     '2026-12-05 08:30,1800,2500,1.55,,120,5,5.5,3.11\n');
   assert.deepEqual(totals(rows, day - 1000), { seconds: 1800, distance: 2500, energy: 120, steps: 0, count: 1 });
 });
+
+test('held walk does not save on its own and carries on when the belt restarts', () => {
+  const c = clock(); const ended = [];
+  const s = new SessionTracker({ now: c.now, grace: 60_000, onEnd: (x) => ended.push(x) });
+  for (let i = 0; i <= 60; i++) { c.t = i * 1000; s.update({ speed: 3.6, distance: i }); }
+  assert.equal(s.hold(), false, "can't hold while walking");
+  c.t = 61_000; s.update({ speed: 0, distance: 60 });
+  assert.equal(s.msUntilSave(), 59_000);
+  assert.ok(s.hold()); assert.ok(s.held); assert.equal(s.msUntilSave(), null);
+  c.t = 3 * 3600_000; assert.equal(s.tick(), null); s.update({ speed: 0, distance: 0 });
+  assert.equal(ended.length, 0);
+  for (let i = 1; i <= 30; i++) { c.t = 3 * 3600_000 + i * 1000; s.update({ speed: 3.6, distance: i }); }
+  assert.equal(s.held, false, 'walking clears the hold');
+  c.t += 1000; s.update({ speed: 0, distance: 30 });
+  c.t += 60_000; const done = s.tick();
+  assert.equal(ended.length, 1); assert.equal(done.seconds, 91); assert.equal(done.distance, 90);
+});
+
+test('held walk survives a snapshot and restore', () => {
+  const c = clock();
+  const a = new SessionTracker({ now: c.now });
+  for (let i = 0; i <= 40; i++) { c.t = i * 1000; a.update({ speed: 3.6, distance: i, steps: i * 2 }); }
+  c.t = 41_000; a.update({ speed: 0, distance: 40, steps: 80 }); a.hold();
+  const b = new SessionTracker({ now: c.now });
+  assert.ok(b.restore(a.snapshot()));
+  assert.ok(b.held); assert.deepEqual(b.summary(), a.summary());
+  b.update({ speed: 0, distance: 0 }); // counter reset after restore still works
+  assert.equal(new SessionTracker().restore('junk'), false);
+});
