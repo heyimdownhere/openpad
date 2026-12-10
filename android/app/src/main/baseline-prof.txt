@@ -1,0 +1,5 @@
+# Baseline profile: compile all of OpenPad's own code ahead of time at install,
+# so the first launch and the first walk screen don't run interpreted / JIT.
+# AndroidX libraries (Compose etc.) ship their own profiles; these rules add ours.
+HSPLapp/openpad/**;->**(**)**
+Lapp/openpad/**;

@@ -99,6 +99,12 @@ cd android
 The phone needs USB debugging or **Wireless debugging** on (Developer options),
 connected with `adb pair` / `adb connect`.
 
+Release builds carry a baseline profile (`app/src/main/baseline-prof.txt`: all of
+OpenPad's own code), so Android compiles it ahead of time instead of starting
+interpreted. `install.sh` installs the APK together with its `.dm` profile file
+(`adb install-multiple`), which applies it at install; an APK installed on its own
+gets the same profile a little later from the embedded copy.
+
 Release builds are signed with the **OpenPad release key** (since 0.2.3):
 `~/.android-keys/openpad-release.jks`, with its passwords in
 `~/.android-keys/openpad-release.properties`. Copy that file to
