@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.IBinder
+import android.os.SystemClock
 import app.openpad.MainActivity
 import app.openpad.OpenPadApp
 import app.openpad.R
@@ -21,6 +22,7 @@ import app.openpad.ftms.fmtDist
 import app.openpad.ftms.fmtSpeed
 import app.openpad.ftms.fmtTime
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -40,7 +42,8 @@ class WalkService : Service() {
 
     private val controller get() = (application as OpenPadApp).controller
     private var job: Job? = null
-    private var lastKey: Any? = null
+    private var shown: Content? = null
+    private var shownAt = 0L
     private val nm get() = getSystemService(NotificationManager::class.java)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -61,7 +64,9 @@ class WalkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Always enter the foreground first: Android requires it within seconds of start.
-        startForeground(ID_WALK, build(controller.ui.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        val v = view(controller.ui.value)
+        startForeground(ID_WALK, build(v), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        shown = v; shownAt = SystemClock.elapsedRealtime()
         when (intent?.action) {
             ACTION_STOP -> { controller.log.add("notif.stop"); controller.emergencyStop() }
             ACTION_FASTER -> controller.nudge(+1)
@@ -77,8 +82,15 @@ class WalkService : Service() {
                         stopSelf()
                         return@collectLatest
                     }
-                    val key = Triple(ui.conn, ui.speed to ui.summary?.seconds, ui.running to ui.unit)
-                    if (key != lastKey) { lastKey = key; nm.notify(ID_WALK, build(ui)) }
+                    // Re-post only when something visible changes: right away (at most ~3 a second)
+                    // for speed, state or controls; every 10 s for distance and steps. The time
+                    // counts up by itself (chronometer), so it needs no updates.
+                    val v = view(ui)
+                    val last = shown
+                    val since = SystemClock.elapsedRealtime() - shownAt
+                    if (last != null && v.key == last.key && (v.text == last.text || since < 10_000)) return@collectLatest
+                    if (last != null && v.key != last.key && since < 300) delay(300 - since) // a newer state cancels this
+                    post(v)
                 }
             }
             launch {
@@ -91,7 +103,7 @@ class WalkService : Service() {
                         .setStyle(Notification.BigTextStyle().bigText(a.text))
                         .setCategory(Notification.CATEGORY_ALARM)
                         .setVisibility(Notification.VISIBILITY_PUBLIC)
-                        .setContentIntent(openApp())
+                        .setContentIntent(openApp)
                         .setAutoCancel(true)
                         .build())
                 }
@@ -106,16 +118,33 @@ class WalkService : Service() {
         super.onDestroy()
     }
 
-    private fun openApp() = PendingIntent.getActivity(
-        this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_IMMUTABLE,
-    )
+    // Made once: the notification is rebuilt often, the intents never change.
+    private val openApp by lazy {
+        PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
-    private fun action(action: String, code: Int) = PendingIntent.getService(
-        this, code, Intent(this, WalkService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
-    )
+    private fun action(label: String, action: String, code: Int) = Notification.Action.Builder(
+        Icon.createWithResource(this, R.drawable.ic_stat), label,
+        PendingIntent.getService(this, code, Intent(this, WalkService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE),
+    ).build()
 
-    private fun build(ui: WalkUi): Notification {
+    private val controls by lazy {
+        listOf(action("−  Slower", ACTION_SLOWER, 1), action("■  STOP", ACTION_STOP, 2), action("+  Faster", ACTION_FASTER, 3))
+    }
+    private val disconnectAction by lazy { action("Disconnect", ACTION_DISCONNECT, 4) }
+
+    /**
+     * What the walk notification shows. [key] holds what must show at once (speed, state,
+     * controls); [text] (distance, steps) may lag up to 10 s.
+     * [startedAt] is set while the walk time is running: the notification then counts it up itself.
+     */
+    private data class Content(val key: Key, val text: String, val startedAt: Long?)
+    private data class Key(val title: String, val controls: Boolean, val timing: Boolean)
+
+    private fun view(ui: WalkUi): Content {
         val u = ui.unit
         val title = when (ui.conn) {
             Conn.CONNECTED -> if (ui.speed > 0) "${fmtSpeed(ui.speed, u)} ${u.speed}" else ui.stateText
@@ -123,27 +152,40 @@ class WalkService : Service() {
             Conn.DISCONNECTED -> "Reconnecting…"
         }
         val s = ui.summary
-        val text = if (s != null) "${fmtDist(s.distance, u)} ${u.dist} · ${fmtTime(s.seconds)}" + (s.steps?.let { " · $it steps" } ?: "")
+        val timing = s != null && ui.connected && ui.sessionActive && ui.speed > 0
+        val text = if (s != null) listOfNotNull(
+            "${fmtDist(s.distance, u)} ${u.dist}",
+            fmtTime(s.seconds).takeIf { !timing },
+            s.steps?.let { "$it steps" },
+        ).joinToString(" · ")
         else ui.deviceName ?: "Treadmill"
-        val icon = Icon.createWithResource(this, R.drawable.ic_stat)
+        // Keep the counter's start steady across updates unless it's off by 2 s or more.
+        val startedAt = if (timing) {
+            val t = System.currentTimeMillis() - s!!.seconds * 1000L
+            shown?.startedAt?.takeIf { kotlin.math.abs(it - t) < 2000 } ?: t
+        } else null
+        return Content(Key(title, ui.connected && ui.running, timing), text, startedAt)
+    }
+
+    private fun post(v: Content) {
+        nm.notify(ID_WALK, build(v))
+        shown = v; shownAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun build(v: Content): Notification {
         val b = Notification.Builder(this, CH_WALK)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(v.key.title)
+            .setContentText(v.text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
             .setCategory(Notification.CATEGORY_WORKOUT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(openApp())
+            .setContentIntent(openApp)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (ui.connected && ui.running) {
-            b.addAction(Notification.Action.Builder(icon, "−  Slower", action(ACTION_SLOWER, 1)).build())
-            b.addAction(Notification.Action.Builder(icon, "■  STOP", action(ACTION_STOP, 2)).build())
-            b.addAction(Notification.Action.Builder(icon, "+  Faster", action(ACTION_FASTER, 3)).build())
-        } else {
-            b.addAction(Notification.Action.Builder(icon, "Disconnect", action(ACTION_DISCONNECT, 4)).build())
-        }
+        if (v.startedAt != null) b.setShowWhen(true).setWhen(v.startedAt).setUsesChronometer(true)
+        else b.setShowWhen(false)
+        if (v.key.controls) controls.forEach(b::addAction) else b.addAction(disconnectAction)
         return b.build()
     }
 }
