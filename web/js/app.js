@@ -101,41 +101,46 @@ function releaseWake() { wake?.release(); wake = null; }
 document.addEventListener('visibilitychange', () => { if (tracker.current) holdWake(); });
 
 // ---------- render ----------
+// render() runs on every packet and tick: these write to the DOM only when a value changed.
+function text(id, v) { const el = $(id), t = String(v); if (el.textContent !== t) el.textContent = t; }
+function prop(id, name, v) { const el = $(id); if (el[name] !== v) el[name] = v; }
+function attr(el, name, v) { const t = String(v); if (el.getAttribute(name) !== t) el.setAttribute(name, t); }
+function style(id, name, v) { const st = $(id).style; if (st[name] !== v) st[name] = v; }
+
 function render() {
   const sum = tracker.summary() || ui.lastSummary;
   const r = ui.reading;
-  $('speed').textContent = fmtSpeed(ui.speed);
-  $('dist').textContent = fmtDist(sum?.distance);
-  $('u-speed').textContent = speedLabel(unit);
-  $('u-dist').textContent = distLabel(unit);
-  $('time').textContent = fmtTime(sum?.seconds);
+  text('speed', fmtSpeed(ui.speed));
+  text('dist', fmtDist(sum?.distance));
+  text('u-speed', speedLabel(unit));
+  text('u-dist', distLabel(unit));
+  text('time', fmtTime(sum?.seconds));
   const kcal = sum?.energy ?? null;
-  $('kcal-box').hidden = kcal == null && r.energy == null;
-  $('kcal').textContent = kcal ?? 0;
+  prop('kcal-box', 'hidden', kcal == null && r.energy == null);
+  text('kcal', kcal ?? 0);
   const steps = sum?.steps ?? null;
-  $('steps-box').hidden = steps == null && r.steps == null;
-  $('steps').textContent = (steps ?? 0).toLocaleString();
+  prop('steps-box', 'hidden', steps == null && r.steps == null);
+  text('steps', (steps ?? 0).toLocaleString());
   const isRunning = running();
-  const main = $('b-main');
-  main.textContent = isRunning ? 'STOP' : 'START';
-  main.className = 'btn huge ' + (isRunning ? 'stop' : 'go');
-  $('state').textContent = ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.held ? 'Paused' : 'Stopped';
+  text('b-main', isRunning ? 'STOP' : 'START');
+  prop('b-main', 'className', 'btn huge ' + (isRunning ? 'stop' : 'go'));
+  text('state', ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.held ? 'Paused' : 'Stopped');
 
   // Belt stopped mid-walk: count down to the automatic save, offer Pause and Finish.
   const held = tracker.held;
-  $('paused').hidden = !tracker.current || isRunning;
-  $('paused-title').textContent = held ? 'Walk paused' : 'Belt stopped';
+  prop('paused', 'hidden', !tracker.current || isRunning);
+  text('paused-title', held ? 'Walk paused' : 'Belt stopped');
   const left = tracker.msUntilSave();
-  $('paused-text').textContent = held ? 'Start the belt to carry on' : `Saves to History in ${fmtTime(Math.ceil((left ?? 0) / 1000))}`;
-  $('b-hold').hidden = held;
-  $('held').hidden = !held;
+  text('paused-text', held ? 'Start the belt to carry on' : `Saves to History in ${fmtTime(Math.ceil((left ?? 0) / 1000))}`);
+  prop('b-hold', 'hidden', held);
+  prop('held', 'hidden', !held);
 
   const connected = tm.state === 'connected';
-  $('dot').className = 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : '');
-  $('conn-text').textContent = connected ? (tm.device?.name || 'Connected') : tm.state === 'connecting' ? 'Connecting…' : 'Disconnected';
+  prop('dot', 'className', 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : ''));
+  text('conn-text', connected ? (tm.device?.name || 'Connected') : tm.state === 'connecting' ? 'Connecting…' : 'Disconnected');
   const canAdjust = connected && isRunning;
-  for (const id of ['b-up', 'b-down']) $(id).disabled = !canAdjust;
-  main.disabled = !connected && !isRunning;
+  for (const id of ['b-up', 'b-down']) prop(id, 'disabled', !canAdjust);
+  prop('b-main', 'disabled', !connected && !isRunning);
   renderSlider(canAdjust);
   renderPresets(connected);
 }
@@ -147,16 +152,16 @@ function renderSlider(enabled) {
   const v = ui.target ?? ui.speed;
   const f = v > 0 ? Math.min(1, Math.max(0, (v - min) / (max - min))) : 0;
   const pct = (f * 100).toFixed(1) + '%';
-  $('fill').style.height = v > 0 ? pct : '0';
-  $('thumb').style.bottom = pct;
-  $('s-max').textContent = fmtSpeed(max);
-  $('s-target').textContent = v > 0 ? fmtSpeed(v) : fmtSpeed(min);
+  style('fill', 'height', v > 0 ? pct : '0%');
+  style('thumb', 'bottom', pct);
+  text('s-max', fmtSpeed(max));
+  text('s-target', v > 0 ? fmtSpeed(v) : fmtSpeed(min));
   const s = $('slider');
   s.classList.toggle('idle', !(v > 0));
-  s.setAttribute('aria-valuemin', min);
-  s.setAttribute('aria-valuemax', max);
-  s.setAttribute('aria-valuenow', v || 0);
-  s.setAttribute('aria-disabled', String(!enabled));
+  attr(s, 'aria-valuemin', min);
+  attr(s, 'aria-valuemax', max);
+  attr(s, 'aria-valuenow', v || 0);
+  attr(s, 'aria-disabled', !enabled);
 }
 
 let speedTimer;
@@ -245,10 +250,11 @@ const savePresets = () => localStorage.setItem(PRESET_KEY, JSON.stringify(preset
 function renderPresets(connected) {
   document.querySelectorAll('.preset').forEach((b) => {
     const v = presets[+b.dataset.i];
-    b.textContent = fmtSpeed(v);
-    b.setAttribute('aria-label', `Walk at ${fmtSpeed(v)} ${speedLabel(unit)} (hold to edit)`);
+    const t = fmtSpeed(v);
+    if (b.textContent !== t) b.textContent = t;
+    attr(b, 'aria-label', `Walk at ${t} ${speedLabel(unit)} (hold to edit)`);
     b.classList.toggle('on', running() && ui.target != null && Math.abs(ui.target - v) < 0.05);
-    b.disabled = !connected;
+    if (b.disabled !== !connected) b.disabled = !connected;
   });
 }
 

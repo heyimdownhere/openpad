@@ -10,6 +10,14 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/app.css">
+<!-- Fetch every module at once instead of one import level at a time. -->
+<link rel="modulepreload" href="js/ftms.js">
+<link rel="modulepreload" href="js/parse.js">
+<link rel="modulepreload" href="js/remote.js">
+<link rel="modulepreload" href="js/units.js">
+<link rel="modulepreload" href="js/log.js">
+<link rel="modulepreload" href="js/session.js">
+<link rel="modulepreload" href="js/store.js">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
