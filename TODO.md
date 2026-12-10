@@ -48,7 +48,7 @@ OpenPad 0.2.1 was installed for this test (0.2.2 now).
 - [ ] Belt stopped for 30 s (does anything arrive on the extra services?)
 - [x] Walk: tap a preset, try the slider and + / −, change speed at least once
 - [ ] Lock the phone and press **STOP** on the notification
-- [ ] Belt stopped: Settings → Developer → **Read error code** (send once)
+- [x] Belt stopped: Settings → Developer → **Read error code** (send once): no reply until the unlock; with it, error code 0 (2026-12-07, docs/private-channel.md)
 - [x] Settings → Troubleshooting log → **Copy**, and paste it to Claude to decode
 
 Results (8 min + 48 min walks): the extra services stayed silent; device info read fine
@@ -77,7 +77,7 @@ treadmill firmware; KS Fit has no setting for it either.
 - [ ] Listen again while pressing the remote: do presses send anything on the extra services?
 - [x] Native app: one **Read error code** (`72 00 01 05 78`) with the belt stopped: no reply until unlocked
 - [x] Unlock (`71 00 05 …`) accepted by the C2S; after it, reads answer (error code 0). Reads now unlock automatically (2026-12-07)
-- [ ] If error code / run time / current are readable without writes, show them in Settings
+- [ ] If error code / run time / current are readable without writes, show them in Settings. Answer so far: **no**. Every read needs the unlock handshake first (a write, though it changes no setting), and run time / current aren't among the properties KS Fit reads (1–13). Your call: show the error code anyway (one unlock + read, belt stopped), or close this
 
 ## Auto mode (TODO, see docs/private-channel.md and the ksfit repo's docs/auto-mode.md)
 - [x] Recover auto mode from KS Fit: modeStatus = property 10 (bits 5–7 mode, bit 8 autoSupport); set auto = `72 01 03 0A 20 00 A0`
