@@ -18,7 +18,7 @@
 <section id="v-connect" class="view connect">
   <div class="brand"><img src="icon.svg" alt="" width="72" height="72"><h1>OpenPad</h1></div>
   <div id="held" class="paused" hidden>
-    <div class="grow"><b>Walk on hold</b><span class="hint">Connect and start the belt to carry on</span></div>
+    <div class="grow"><b>Walk paused</b><span class="hint">Connect and start the belt to carry on</span></div>
     <button id="b-finish-held" class="btn">Finish</button>
   </div>
   <button id="b-connect" class="btn primary huge">Connect treadmill</button>
@@ -62,8 +62,8 @@
   </div>
 
   <div id="paused" class="paused" hidden>
-    <div class="grow"><b id="paused-title">Walk paused</b><span id="paused-text" class="hint">Saves to History in 1:00</span></div>
-    <button id="b-hold" class="btn" aria-label="Hold this walk: don't save it, so you can carry on later">Hold</button>
+    <div class="grow"><b id="paused-title">Belt stopped</b><span id="paused-text" class="hint">Saves to History in 1:00</span></div>
+    <button id="b-hold" class="btn" aria-label="Pause this walk: don't save it, so you can carry on later">Pause</button>
     <button id="b-finish" class="btn" aria-label="Finish and save this walk now">Finish</button>
   </div>
 

@@ -89,7 +89,7 @@ fun ConnectScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Walk on hold", fontWeight = FontWeight.Bold)
+                Text("Walk paused", fontWeight = FontWeight.Bold)
                 Text("Connect and start the belt to carry on", fontSize = 13.sp, color = pal.dim)
             }
             TextButton(onClick = onFinishHeld) { Text("Finish", color = pal.accent, fontWeight = FontWeight.Bold) }

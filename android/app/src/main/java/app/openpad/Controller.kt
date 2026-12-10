@@ -196,7 +196,7 @@ class Controller(private val app: Application) {
                 speed > 0 && now() < stoppingUntil -> "Stopping…"
                 speed > 0 -> "Walking"
                 r -> "Starting…"
-                tracker.active -> "Paused"
+                tracker.held -> "Paused"
                 else -> "Stopped"
             },
             saveInMs = if (tracker.active && speed <= 0 && !r) tracker.msUntilSave() else null,

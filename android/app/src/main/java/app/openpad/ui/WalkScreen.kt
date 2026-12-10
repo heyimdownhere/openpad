@@ -138,7 +138,7 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
             }
         }
 
-        // Paused mid-walk: say so, count down to the automatic save, offer Hold and Finish.
+        // Belt stopped mid-walk: count down to the automatic save, offer Pause and Finish.
         if (ui.sessionActive && !ui.running) PausedCard(ui.saveInMs, ui.held, a.hold, a.saveNow)
 
         // presets: tap = go, long-press = edit
@@ -433,7 +433,7 @@ private fun PresetEditor(i: Int, start: Double, unit: SpeedUnit, range: SpeedRan
 }
 
 
-/** "Walk paused" card: countdown ring to the automatic save, Hold to stop the countdown, Finish to save now. */
+/** "Belt stopped" card: countdown ring to the automatic save, Pause to stop the countdown, Finish to save now. */
 @Composable
 private fun PausedCard(saveInMs: Long?, held: Boolean, hold: () -> Unit, finish: () -> Unit) {
     val pal = LocalPal.current
@@ -458,10 +458,10 @@ private fun PausedCard(saveInMs: Long?, held: Boolean, hold: () -> Unit, finish:
                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
-            Text(if (held) "Walk on hold" else "Walk paused", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(if (held) "Walk paused" else "Belt stopped", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Text(if (held) "Start the belt to carry on" else "Saves to History on its own", fontSize = 13.sp, color = pal.dim)
         }
-        if (!held) StepButton("Hold", hold, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "Hold this walk: don't save it, so you can carry on later")
+        if (!held) StepButton("Pause", hold, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "Pause this walk: don't save it, so you can carry on later")
         StepButton("Finish", finish, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "Finish and save this walk now")
     }
 }

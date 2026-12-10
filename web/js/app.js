@@ -5,7 +5,7 @@ import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const $ = (id) => document.getElementById(id);
 const log = createLog();
 log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });
@@ -117,12 +117,12 @@ function render() {
   const main = $('b-main');
   main.textContent = isRunning ? 'STOP' : 'START';
   main.className = 'btn huge ' + (isRunning ? 'stop' : 'go');
-  $('state').textContent = ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.current ? 'Paused' : 'Stopped';
+  $('state').textContent = ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.held ? 'Paused' : 'Stopped';
 
-  // Paused mid-walk: count down to the automatic save, offer Hold and Finish.
+  // Belt stopped mid-walk: count down to the automatic save, offer Pause and Finish.
   const held = tracker.held;
   $('paused').hidden = !tracker.current || isRunning;
-  $('paused-title').textContent = held ? 'Walk on hold' : 'Walk paused';
+  $('paused-title').textContent = held ? 'Walk paused' : 'Belt stopped';
   const left = tracker.msUntilSave();
   $('paused-text').textContent = held ? 'Start the belt to carry on' : `Saves to History in ${fmtTime(Math.ceil((left ?? 0) / 1000))}`;
   $('b-hold').hidden = held;
