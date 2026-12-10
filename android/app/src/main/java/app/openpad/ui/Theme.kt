@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import app.openpad.data.ThemeChoice
@@ -41,13 +42,17 @@ fun palFor(choice: ThemeChoice): Pal = when (choice) {
 
 @Composable
 fun OpenPadTheme(pal: Pal, content: @Composable () -> Unit) {
-    val scheme = darkColorScheme(
-        primary = pal.accent, onPrimary = pal.onAccent,
-        background = pal.bg, onBackground = pal.text,
-        surface = pal.panel2, onSurface = pal.text, onSurfaceVariant = pal.dim,
-        surfaceContainerLow = pal.panel2, surfaceContainerHigh = pal.panel2,
-        error = pal.stop,
-    )
+    // Remembered: a new ColorScheme on every recomposition (each BLE packet, tick or
+    // rail drag) would make everything that reads MaterialTheme recompose too.
+    val scheme = remember(pal) {
+        darkColorScheme(
+            primary = pal.accent, onPrimary = pal.onAccent,
+            background = pal.bg, onBackground = pal.text,
+            surface = pal.panel2, onSurface = pal.text, onSurfaceVariant = pal.dim,
+            surfaceContainerLow = pal.panel2, surfaceContainerHigh = pal.panel2,
+            error = pal.stop,
+        )
+    }
     MaterialTheme(colorScheme = scheme) {
         // Default text color for anything not inside a Surface (otherwise black on black).
         CompositionLocalProvider(LocalPal provides pal, LocalContentColor provides pal.text, content = content)
