@@ -369,10 +369,37 @@ tm.addEventListener('status', ({ detail: ev }) => {
   if (ev.type === 'started') { ui.startedAt = Date.now(); stoppingUntil = 0; tm.remote.started(); }
   if (ev.type === 'targetSpeed') {
     const press = tm.remote.onTarget(ev.speed);
-    if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
+    const fix = press && fineRemote && canFix() ? tm.remote.fineStep(press, unit, tm.range) : null;
+    if (fix != null) setTarget(fix, { now: true });
+    else if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
   }
   render();
 });
+
+// ---------- fine remote steps ----------
+// Each remote press becomes a 0.1 step instead of the treadmill's 0.5 mph.
+let fineRemote = localStorage.getItem('openpad.fineRemote') === '1';
+/** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
+const canFix = () => ui.speed > 0 && Date.now() - ui.startedAt >= 6000 && Date.now() >= stoppingUntil &&
+  Date.now() >= stopHoldUntil && !stopping;
+function renderFine() {
+  const big = unit === 'mph' ? '0.5 mph' : '0.8 km/h';
+  const small = '0.1 ' + speedLabel(unit);
+  document.querySelectorAll('#fine-row [data-fine]').forEach((b) => {
+    const on = b.dataset.fine === '1';
+    b.textContent = on ? `Fine · ${small}` : `Normal · ${big}`;
+    b.classList.toggle('sel', on === fineRemote);
+  });
+  $('fine-hint').textContent = fineRemote
+    ? `Each press of the treadmill's remote changes speed by ${small} while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by ${big}, your treadmill doesn't report them and this can't work.`
+    : `Each press of the treadmill's remote changes speed by ${big}, as set in its firmware. Fine turns each press into ${small} while OpenPad is connected.`;
+}
+document.querySelectorAll('#fine-row [data-fine]').forEach((b) => b.addEventListener('click', () => {
+  fineRemote = b.dataset.fine === '1';
+  localStorage.setItem('openpad.fineRemote', fineRemote ? '1' : '0');
+  log.add('remote.fine.setting', { on: fineRemote });
+  renderFine();
+}));
 
 // ---------- controls ----------
 $('b-connect').addEventListener('click', async () => {
@@ -446,6 +473,7 @@ $('b-csv').addEventListener('click', async () => download(`openpad-${new Date().
 // ---------- settings ----------
 function renderSettings() {
   $('ver').textContent = VERSION;
+  renderFine();
   $('b-listen').textContent = tm.listenPrivate ? 'Listening to private channel: ON' : 'Listen to private channel: OFF';
   $('b-listen').classList.toggle('sel', tm.listenPrivate);
   $('log-view').textContent = log.text() || '(empty)';

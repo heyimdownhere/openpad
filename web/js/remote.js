@@ -9,8 +9,12 @@
 //  2. Treadmill Data speed moving away from OpenPad's target while OpenPad
 //     sent nothing: logged as src=data. Only ever logged, never acted on, so a
 //     remote STOP or a slow belt can't trigger anything.
+// With "fine remote steps" on, a status-path press is turned into one small
+// step (0.1 mph or 0.1 km/h) from the previous target: see fineStep.
 // Speeds are km/h, as the treadmill sends them. The log gets device events
 // only: direction, speeds and counts, never anything personal.
+
+import { stepSpeed } from './units.js';
 
 export const TOL = 0.05; // km/h: same speed (the device step is 0.1)
 export const DRIFT = 0.3; // km/h off target before the data path calls it a change
@@ -18,6 +22,8 @@ export const ECHO_MS = 5000; // a status event this soon after a command can be 
 const QUIET_AFTER_SEND_MS = 3000;
 const QUIET_AFTER_START_MS = 6000;
 const MAX_SENT = 8;
+export const MAX_FIXES = 8;
+export const FIX_WINDOW_MS = 10000;
 
 export class RemoteWatch {
   constructor(log, now = () => Date.now()) {
@@ -30,6 +36,8 @@ export class RemoteWatch {
     this.lastSpeed = null;
     this.lastGap = null;
     this.drifting = false; // data path saw a change; wait for the belt to settle
+    this.fixes = []; // recent fine-step corrections, to stop a tug of war
+    this.fixesPaused = false;
   }
 
   /** OpenPad is sending this target (call before the command goes out, so its echo is recognised). */
@@ -54,7 +62,10 @@ export class RemoteWatch {
   started() { this.reset(); this.quietUntil = this.now() + QUIET_AFTER_START_MS; }
 
   /** The belt stopped, paused or is being stopped, or the link changed: forget the target. */
-  reset() { this.target = null; this.lastSpeed = null; this.lastGap = null; this.drifting = false; }
+  reset() {
+    this.target = null; this.lastSpeed = null; this.lastGap = null; this.drifting = false;
+    this.fixes = []; this.fixesPaused = false;
+  }
 
   /** True if kmh is OpenPad's own doing: one of its recent targets, or a step on the way to one. */
   fromApp(kmh) {
@@ -97,6 +108,32 @@ export class RemoteWatch {
       this.presses++;
       this.log.add('remote.press', { src: 'data', from: t, dir: kmh > t ? 'up' : 'down' });
     }
+  }
+
+  /**
+   * Fine remote steps: the speed to send instead of the press's big step, i.e.
+   * one small step (0.1 mph or km/h) from the previous target in the same
+   * direction. Null when there's nothing to fix: unknown previous target, a
+   * step that is already small, or more than MAX_FIXES fixes in FIX_WINDOW_MS
+   * (then it stays off until reset(), so it can never fight the treadmill for
+   * long). The caller sends the result through tm.setSpeed, so its echo is
+   * recognised as OpenPad's own.
+   */
+  fineStep({ from, to }, unit, range) {
+    if (from == null) return null;
+    const dir = to > from ? 1 : -1;
+    const fix = stepSpeed(from, dir, unit, range);
+    if (Math.abs(to - from) <= Math.abs(fix - from) + TOL) return null;
+    const t = this.now();
+    this.fixes = this.fixes.filter((at) => t - at <= FIX_WINDOW_MS);
+    if (this.fixesPaused || this.fixes.length >= MAX_FIXES) {
+      if (!this.fixesPaused) this.log.add('remote.fine.paused', { fixes: this.fixes.length });
+      this.fixesPaused = true;
+      return null;
+    }
+    this.fixes.push(t);
+    this.log.add('remote.fine', { from: to, to: fix });
+    return fix;
   }
 
   /** Presses since the last call (for the per-walk summary), and start counting again. */

@@ -114,6 +114,11 @@ class Prefs(context: Context) {
         get() = p.getFloat("weight.kg", 0f).toDouble().takeIf { it > 0 }
         set(v) = p.edit().putFloat("weight.kg", (v ?: 0.0).toFloat()).apply()
 
+    /** Fine remote steps: turn each remote press into a 0.1 step (needs the treadmill to report presses). */
+    var fineRemote: Boolean
+        get() = p.getBoolean("remote.fine", false)
+        set(v) = p.edit().putBoolean("remote.fine", v).apply()
+
     var listenPrivate: Boolean
         get() = p.getBoolean("listenPrivate", false)
         set(v) = p.edit().putBoolean("listenPrivate", v).apply()

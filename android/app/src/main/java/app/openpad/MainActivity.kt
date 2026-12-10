@@ -196,6 +196,7 @@ class MainActivity : ComponentActivity() {
                             unit = c::setUnit,
                             theme = c::setTheme,
                             stepGoal = c::setStepGoal,
+                            fineRemote = c::setFineRemote,
                             copyLog = {
                                 getSystemService(ClipboardManager::class.java)
                                     .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))

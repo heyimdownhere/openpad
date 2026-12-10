@@ -9,10 +9,15 @@
 //  2. Treadmill Data speed moving away from OpenPad's target while OpenPad
 //     sent nothing: logged as src=data. Only ever logged, never acted on, so a
 //     remote STOP or a slow belt can't trigger anything.
+// With "fine remote steps" on, a status-path press is turned into one small
+// step (0.1 mph or 0.1 km/h) from the previous target: see fineStep.
 // Speeds are km/h, as the treadmill sends them. The log gets device events
 // only: direction, speeds and counts, never anything personal.
 package app.openpad.ble
 
+import app.openpad.ftms.SpeedRange
+import app.openpad.ftms.SpeedUnit
+import app.openpad.ftms.stepSpeed
 import app.openpad.log.AppLog
 import kotlin.math.abs
 import kotlin.math.max
@@ -37,6 +42,8 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
     private var lastSpeed: Double? = null
     private var lastGap: Double? = null
     private var drifting = false     // data path saw a change; wait for the belt to settle
+    private val fixes = ArrayDeque<Long>() // recent fine-step corrections, to stop a tug of war
+    private var fixesPaused = false
 
     /** OpenPad is sending this target (call before the command goes out, so its echo is recognised). */
     fun sent(kmh: Double) {
@@ -59,7 +66,7 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
     fun started() { reset(); quietUntil = now() + QUIET_AFTER_START_MS }
 
     /** The belt stopped, paused or is being stopped, or the link changed: forget the target. */
-    fun reset() { target = null; lastSpeed = null; lastGap = null; drifting = false }
+    fun reset() { target = null; lastSpeed = null; lastGap = null; drifting = false; fixes.clear(); fixesPaused = false }
 
     /** True if [kmh] is OpenPad's own doing: one of its recent targets, or a step on the way to one. */
     fun fromApp(kmh: Double): Boolean {
@@ -106,6 +113,32 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
         }
     }
 
+    /**
+     * Fine remote steps: the speed to send instead of [p]'s big step, i.e. one
+     * small step (0.1 [unit]) from the previous target in the same direction.
+     * Null when there's nothing to fix: unknown previous target, a step that is
+     * already small, or more than [MAX_FIXES] fixes in [FIX_WINDOW_MS] (then it
+     * stays off until [reset], so it can never fight the treadmill for long).
+     * The caller sends the result through the normal set-speed path, so its
+     * echo is recognised as OpenPad's own.
+     */
+    fun fineStep(p: Press, unit: SpeedUnit, range: SpeedRange?): Double? {
+        val from = p.from ?: return null
+        val dir = if (p.to > from) 1 else -1
+        val to = stepSpeed(from, dir, unit, range)
+        if (abs(p.to - from) <= abs(to - from) + TOL) return null
+        val t = now()
+        while (fixes.isNotEmpty() && t - fixes.first() > FIX_WINDOW_MS) fixes.removeFirst()
+        if (fixesPaused || fixes.size >= MAX_FIXES) {
+            if (!fixesPaused) log.add("remote.fine.paused", "fixes" to fixes.size)
+            fixesPaused = true
+            return null
+        }
+        fixes.addLast(t)
+        log.add("remote.fine", "from" to p.to, "to" to to)
+        return to
+    }
+
     /** Presses since the last call (for the per-walk summary), and start counting again. */
     fun takeCount(): Int = presses.also { presses = 0 }
 
@@ -115,6 +148,8 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
         const val ECHO_MS = 5000L             // a status event this soon after a command can be its echo
         const val QUIET_AFTER_SEND_MS = 3000L
         const val QUIET_AFTER_START_MS = 6000L
+        const val MAX_FIXES = 8
+        const val FIX_WINDOW_MS = 10_000L
         private const val MAX_SENT = 8
     }
 }

@@ -138,6 +138,15 @@ for real. Demo walks are never saved to History. Tap **Exit** in the header to l
 - Volume keys as − / + while the app is open.
 - Interval programmes and step goals.
 
+## Remote steps
+
+The physical remote changes speed by 0.5 mph per press (set in the treadmill's
+firmware). Settings → **Remote steps → Fine** makes each press a 0.1 mph step
+instead, while OpenPad is connected: when the treadmill reports a target it
+didn't get from OpenPad, OpenPad sends the previous target ± 0.1. It only works
+if the treadmill reports remote presses (FTMS status `0x05`); the log shows
+`remote.press src=status` when it does. Details: [how-it-works.md](how-it-works.md#43-events-fitness-machine-status-0x2ada).
+
 ## Debug build for local testing
 
 `./install.sh debug` builds **OpenPad Debug** (`app.openpad.debug`, version

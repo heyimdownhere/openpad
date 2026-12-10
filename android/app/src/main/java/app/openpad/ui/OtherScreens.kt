@@ -191,6 +191,7 @@ class SettingsActions(
     val unit: (SpeedUnit) -> Unit,
     val theme: (ThemeChoice) -> Unit,
     val stepGoal: (Int) -> Unit,
+    val fineRemote: (Boolean) -> Unit,
     val copyLog: () -> Unit,
     val saveLog: () -> Unit,
     val clearLog: () -> Unit,
@@ -257,6 +258,15 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
             PadButton("Disconnect", a.disconnect, Modifier.weight(1f), enabled = ui.wanted || ui.connected)
             PadButton("Forget", a.forget, Modifier.weight(1f), enabled = ui.hasLastDevice)
         }
+
+        Section("Remote steps")
+        val big = if (ui.unit == SpeedUnit.MPH) "0.5 mph" else "0.8 km/h"
+        val small = "0.1 ${ui.unit.speed}"
+        Choices(listOf(false to "Normal · $big", true to "Fine · $small"), ui.fineRemote, a.fineRemote)
+        Hint(if (ui.fineRemote)
+            "Each press of the treadmill's remote changes speed by $small while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by $big, your treadmill doesn't report them and this can't work."
+        else "Each press of the treadmill's remote changes speed by $big, as set in its firmware. Fine turns each press into $small while OpenPad is connected.",
+            Modifier.padding(top = 6.dp))
 
         Section("Troubleshooting log")
         Hint("Stored only on this phone. It holds connection events and raw treadmill bytes, never personal details. Nothing is sent anywhere unless you share it yourself.")

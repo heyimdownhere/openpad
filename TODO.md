@@ -64,7 +64,8 @@ The physical remote changes speed by 0.5 mph per press. That step is set in the
 treadmill firmware; KS Fit has no setting for it either.
 
 - [ ] Confirm what a remote press looks like over Bluetooth: a Fitness Machine Status (`0x2ADA`) "target speed changed" event, a Treadmill Data speed jump, or a `0x73` supplement event. Both apps now log `remote.press src=status` (a target event OpenPad didn't send) or `src=data` (the belt left OpenPad's target on its own): press the remote a few times mid-walk, then copy the log
-- [ ] Optional "fine remote steps" setting: when the speed jumps by 0.5 mph without OpenPad asking, set it to the previous speed ± 0.1 instead (only works while connected; the belt starts toward the big step before the correction lands)
+- [x] Optional "fine remote steps" setting: when the speed jumps by 0.5 mph without OpenPad asking, set it to the previous speed ± 0.1 instead (only works while connected; the belt starts toward the big step before the correction lands). Settings → Remote steps → Normal / Fine, both apps, off by default. Acts only on `src=status` presses, only while walking (not starting, stopping or just after STOP), and pauses itself after 8 fixes in 10 s until the belt stops
+- [ ] Try Fine on the C2S: does each press now move 0.1 mph? (If the log shows only `src=data` presses, the C2S doesn't report presses and Fine can't work)
 - [x] Tell app commands apart from remote presses (compare with the last target OpenPad sent) so the correction never fights the app's own changes (`RemoteWatch.kt` ⇄ `web/js/remote.js`: echoes of recent commands and values on the way to them are OpenPad's own)
 - [x] Log remote presses (masked, no personal data) to see how often the correction fires: `remote.press src= from= to=` (km/h) per press, `remote.walk presses=` per saved walk
 

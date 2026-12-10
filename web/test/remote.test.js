@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RemoteWatch } from '../js/remote.js';
+import { RemoteWatch, MAX_FIXES } from '../js/remote.js';
 
 // Remote presses vs OpenPad's own speed changes (speeds in km/h; 0.5 mph ≈ 0.8 km/h).
 // Same cases as android RemoteWatchTest.kt.
@@ -113,4 +113,53 @@ test('status after a data-path change is not counted twice', () => {
   for (const v of [3.22, 3.22, 3.6]) { w.onSpeed(v); later(1000); }
   w.onTarget(4.02);
   assert.equal(w.presses, 1);
+});
+
+// ---- fine remote steps (C2S range 1.6–6.4 km/h; 2.0 mph = 3.22, 2.5 mph = 4.02) ----
+const c2s = { min: 1.6, max: 6.4, step: 0.1 };
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≉ ${b}`);
+
+test('fine step: a 0.5 mph press up becomes 0.1 mph from the old target', () => {
+  const { w, events, later } = setup();
+  w.sent(3.22); later(10000);
+  near(w.fineStep(w.onTarget(4.02), 'mph', c2s), 3.4);
+  assert.equal(events.at(-1), 'remote.fine from=4.02 to=3.4');
+});
+
+test('fine step: down, and in km/h', () => {
+  const { w, later } = setup();
+  w.sent(3.22); later(10000);
+  near(w.fineStep(w.onTarget(2.41), 'mph', c2s), 3.1);
+  w.reset(); w.sent(3.2); later(10000);
+  near(w.fineStep(w.onTarget(2.4), 'kmh', c2s), 3.1);
+});
+
+test("fine step: the fix's own echo is not another press", () => {
+  const { w, later } = setup();
+  w.sent(3.22); later(10000);
+  const fix = w.fineStep(w.onTarget(4.02), 'mph', c2s);
+  w.sent(fix); later(200);
+  assert.equal(w.onTarget(fix), null);
+  assert.equal(w.onTarget(4.02), null);
+  assert.equal(w.presses, 1);
+});
+
+test('fine step: nothing to fix for small steps or an unknown target', () => {
+  const { w, later } = setup();
+  w.sent(3.2); later(10000);
+  assert.equal(w.fineStep(w.onTarget(3.3), 'kmh', c2s), null);
+  assert.equal(w.fineStep({ from: null, to: 4.02 }, 'mph', c2s), null);
+});
+
+test('fine step: pauses after too many fixes, until the belt stops', () => {
+  const { w, events, later } = setup();
+  let from = 2.0;
+  for (let i = 0; i < MAX_FIXES; i++) {
+    assert.notEqual(w.fineStep({ from, to: from + 0.8 }, 'kmh', c2s), null);
+    from += 0.1; later(100);
+  }
+  assert.equal(w.fineStep({ from, to: from + 0.8 }, 'kmh', c2s), null);
+  assert.ok(events.at(-1).startsWith('remote.fine.paused'));
+  w.reset();
+  assert.notEqual(w.fineStep({ from: 2.0, to: 2.8 }, 'kmh', c2s), null);
 });

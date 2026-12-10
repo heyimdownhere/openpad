@@ -193,6 +193,14 @@ nothing is logged as `remote.press src=data dir=up|down` (log only, never acted
 on). Each saved walk adds `remote.walk presses=n`. Whether the C2S sends `0x05`
 for remote presses is still to be checked on the treadmill.
 
+**Fine remote steps** (Settings → Remote steps → Fine, off by default): when a
+`src=status` press arrives while walking, OpenPad sends the previous target
+± 0.1 mph (or 0.1 km/h) instead, logged as `remote.fine from=… to=…`. The belt
+starts toward the remote's 0.5 mph step before the correction lands. It never
+acts on `src=data`, while starting or stopping, or within 5 s of STOP, and it
+pauses itself (`remote.fine.paused`) after 8 fixes in 10 s until the belt
+stops.
+
 ---
 
 ## 5. App design

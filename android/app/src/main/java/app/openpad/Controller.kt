@@ -78,6 +78,8 @@ data class WalkUi(
     val presets: List<Double> = DEFAULT_PRESETS,
     val theme: ThemeChoice = ThemeChoice.AUTO,
     val listenPrivate: Boolean = false,
+    /** Each remote press becomes a 0.1 step instead of the treadmill's 0.5 mph. */
+    val fineRemote: Boolean = false,
     val hasLastDevice: Boolean = false,
     val lastDeviceName: String? = null,
     val wanted: Boolean = false,
@@ -208,6 +210,7 @@ class Controller(private val app: Application) {
             presets = prefs.presets,
             theme = prefs.theme,
             listenPrivate = tm.listenPrivate,
+            fineRemote = prefs.fineRemote,
             hasLastDevice = prefs.lastAddress != null,
             lastDeviceName = prefs.lastName,
             wanted = tm.wanted,
@@ -265,12 +268,18 @@ class Controller(private val app: Application) {
             Status.Started -> { startedAt = now(); stoppingUntil = 0; tm.remote.started() }
             is Status.TargetSpeed -> {
                 val press = tm.remote.onTarget(ev.kmh)
-                if (press != null || now() - touchedAt > 2000) target = ev.kmh
+                val fix = press?.takeIf { prefs.fineRemote && canFix() }?.let { tm.remote.fineStep(it, prefs.unit, tm.range.value) }
+                if (fix != null) setTarget(fix, immediate = true)
+                else if (press != null || now() - touchedAt > 2000) target = ev.kmh
             }
             else -> {}
         }
         refresh()
     }
+
+    /** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
+    private fun canFix() = speed > 0 && now() - startedAt >= 6000 && now() >= stoppingUntil &&
+        now() >= stopHoldUntil && stopJob?.isActive != true
 
     // ---------- connection ----------
     fun connect(f: Found) {
@@ -434,6 +443,11 @@ class Controller(private val app: Application) {
     fun setUnit(u: SpeedUnit) { prefs.unit = u; refresh() }
     fun setTheme(t: ThemeChoice) { prefs.theme = t; refresh() }
     fun setStepGoal(g: Int) { prefs.stepGoal = g; refresh() }
+    fun setFineRemote(on: Boolean) {
+        prefs.fineRemote = on
+        log.add("remote.fine.setting", "on" to on)
+        refresh()
+    }
     // ---------- Health Connect ----------
     /**
      * Apply a Health Connect choice once the permissions it needs are [granted].
