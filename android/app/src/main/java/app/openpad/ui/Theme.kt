@@ -34,10 +34,12 @@ val Navy = Pal(
 val LocalPal = staticCompositionLocalOf { Oled }
 
 @Composable
-fun palFor(choice: ThemeChoice): Pal = when (choice) {
+fun palFor(choice: ThemeChoice): Pal = palOf(choice, isSystemInDarkTheme())
+
+fun palOf(choice: ThemeChoice, systemDark: Boolean): Pal = when (choice) {
     ThemeChoice.OLED -> Oled
     ThemeChoice.NAVY -> Navy
-    ThemeChoice.AUTO -> if (isSystemInDarkTheme()) Oled else Navy
+    ThemeChoice.AUTO -> if (systemDark) Oled else Navy
 }
 
 @Composable

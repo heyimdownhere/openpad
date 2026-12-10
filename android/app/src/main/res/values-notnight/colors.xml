@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Auto theme in light mode is Navy: start with its background, not a black flash. -->
+    <color name="bg">#0F1117</color>
+</resources>

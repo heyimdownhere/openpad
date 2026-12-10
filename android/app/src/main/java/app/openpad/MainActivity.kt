@@ -12,6 +12,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -33,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import app.openpad.ui.SettingsScreen
 import app.openpad.ui.WalkActions
 import app.openpad.ui.WalkScreen
 import app.openpad.ui.palFor
+import app.openpad.ui.palOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,6 +126,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         autoConnect = savedInstanceState == null
+        // Edge-to-edge and the window colour are set before the first frame, so it's laid
+        // out once with the right insets and there's no flash of the wrong background.
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        systemBars(palOf(controller.prefs.theme, night).bg.toArgb())
         setContent { Root() }
         // Today's steps from Health Connect: refreshed while OpenPad is on screen
         // (Android only allows foreground reads), every 5 minutes.
@@ -133,6 +141,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private var autoConnect = false
+
+    private var barsBg: Int? = null
+
+    /** Bars and window in the theme's background colour (again only when the theme changes). */
+    private fun systemBars(bg: Int) {
+        if (bg == barsBg) return
+        barsBg = bg
+        enableEdgeToEdge(SystemBarStyle.dark(bg), SystemBarStyle.dark(bg))
+        window.setBackgroundDrawable(ColorDrawable(bg))
+    }
 
     override fun onStart() {
         super.onStart()
@@ -160,9 +178,8 @@ class MainActivity : ComponentActivity() {
         var toast by remember { mutableStateOf<String?>(null) }
         val view = LocalView.current
 
-        LaunchedEffect(pal) {
-            enableEdgeToEdge(SystemBarStyle.dark(pal.bg.toArgb()), SystemBarStyle.dark(pal.bg.toArgb()))
-        }
+        // Already done in onCreate; this only follows a theme change made in Settings.
+        SideEffect { systemBars(pal.bg.toArgb()) }
         LaunchedEffect(Unit) { c.toasts.collect { toast = it; delay(2600); toast = null } }
         // Keep the screen awake for the whole walk.
         DisposableEffect(ui.sessionActive || ui.running) {
