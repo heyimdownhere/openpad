@@ -236,6 +236,7 @@ openpad/
 │   ├── js/ftms.js      Bluetooth layer: connect, subscribe, encode commands
 │   ├── js/parse.js     Pure functions: decode Treadmill Data / status / responses
 │   ├── js/store.js     IndexedDB session history + CSV export
+│   ├── sw.js           Offline copy: network first, cached files when offline
 │   └── test/           Node unit tests using captured byte samples
 └── docs/
 ```
@@ -308,7 +309,7 @@ log*, open it in Wireshark, and replicate only the minimal commands needed.
 
 1. **v0.1:** Connect, live stats, start/stop, speed control. Verify on the C2S.
 2. **v0.2:** Session history (IndexedDB), daily totals, CSV export.
-3. **v0.3:** Installable PWA (manifest, icon, offline cache), hosted over HTTPS.
+3. **v0.3:** Installable PWA (manifest, icon, offline cache: done, `web/sw.js`), hosted over HTTPS (not yet).
 4. **v0.2 native:** Android app with screen-off operation, lock-screen
    controls and on-device history ([android.md](android.md)).
 5. **Later, optional:** Health Connect export, simple programmes (intervals,

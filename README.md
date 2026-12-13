@@ -29,7 +29,7 @@ cd android && ./install.sh test     # Android unit tests
 ## Principles
 
 1. **Easy to use.** One screen, two taps to start walking, usable one-handed.
-2. **Small and quick.** No third-party code. The web app is ~60 KB; the Android
+2. **Small and quick.** No third-party code. The web app is ~80 KB; the Android
    app is a ~2 MB APK.
 3. **Private.** Nothing leaves the phone. Troubleshooting logs are local and never contain personal details.
 

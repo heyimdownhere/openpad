@@ -99,7 +99,7 @@ treadmill firmware; KS Fit has no setting for it either.
 
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
-- Offline caching (service worker)
+- ~~Offline caching (service worker)~~ (done: `web/sw.js`, network first, cached copy when the server can't be reached)
 - ~~Interval programmes~~ (done as hands-free plans); step or distance goals for a single walk
 - Charts
 - ~~Native Android wrapper for Health Connect sync and screen-off operation~~ (done as a full native app)

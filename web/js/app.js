@@ -604,3 +604,7 @@ if (!Treadmill.supported) {
   tm.restore().catch(() => {});
 }
 render();
+// Offline copy (sw.js, network first). After load, so it never delays first paint.
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
