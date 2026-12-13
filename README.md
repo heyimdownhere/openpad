@@ -4,6 +4,7 @@ A private, tracker-free controller for the KingSmith WalkingPad C2S
 (`KS-AP-C2S`), using the standard Bluetooth Fitness Machine Service (FTMS).
 
 - Start, stop and set speed from your phone, with 3 customisable presets
+- Hands-free plans (warm-up / intervals / long walk) that change the speed for you
 - Live speed, distance, time, calories and steps
 - Workout history stored only on your device, with CSV export
 - No account, no analytics, no servers

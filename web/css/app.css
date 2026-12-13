@@ -97,6 +97,18 @@ button { font: inherit; color: inherit; }
 .paused .grow { flex: 1; display: flex; flex-direction: column; }
 .paused .hint { font-size: .85rem; }
 .paused .btn { min-height: 48px; padding: 0 16px; background: var(--panel-2); font-weight: 700; }
+.btn.pill { min-height: 40px; padding: 0 14px; border-radius: 12px; font-size: .95rem; }
+.btn.pill[hidden] { display: none; }
+.plan { flex-wrap: wrap; padding-bottom: 12px; }
+.plan .label { color: var(--dim); font-size: .75rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.plan b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.bar-track { flex-basis: 100%; height: 4px; border-radius: 2px; background: var(--line); margin-right: 6px; overflow: hidden; }
+.bar-track > div { height: 100%; width: 0; background: var(--accent); }
+.plan-list { display: flex; flex-direction: column; gap: 10px; }
+.plan-list .btn { display: flex; flex-direction: column; align-items: stretch; text-align: left; gap: 4px; padding: 14px 16px; }
+.plan-list .top { display: flex; justify-content: space-between; font-weight: 600; }
+.plan-list .top i { font-style: normal; color: var(--accent); font-weight: 700; }
+.plan-list small { color: var(--dim); font-weight: 400; }
 .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .preset { height: 56px; font-size: 1.25rem; font-weight: 800; }
 .preset.on { background: var(--accent); color: var(--on-accent); }

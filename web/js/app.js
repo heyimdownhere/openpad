@@ -4,6 +4,7 @@ import { createLog } from './log.js';
 import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
+import { PLANS, PART_NAMES, planSeconds, PlanRunner } from './plan.js';
 
 const VERSION = '0.2.3';
 const $ = (id) => document.getElementById(id);
@@ -64,7 +65,7 @@ const tracker = new SessionTracker({
     try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
   },
 });
-setInterval(() => { tracker.tick(); render(); }, 1000);
+setInterval(() => { tracker.tick(); planTick(); render(); }, 1000);
 
 // A held walk is kept in localStorage so it survives the page being closed.
 const HELD_KEY = 'openpad.heldWalk';
@@ -143,6 +144,7 @@ function render() {
   prop('b-main', 'disabled', !connected && !isRunning);
   renderSlider(canAdjust);
   renderPresets(connected);
+  renderPlan(connected);
 }
 
 // ---------- speed slider (vertical, right-thumb rail) ----------
@@ -170,6 +172,7 @@ let stopping = false; // a STOP is on its way
 let stoppingUntil = 0; // STOP accepted; the belt is slowing down
 
 async function emergencyStop() {
+  endPlan('stop');
   clearTimeout(speedTimer);
   stopHoldUntil = Date.now() + 5000;
   ui.startedAt = 0; ui.touchedAt = 0;
@@ -202,7 +205,13 @@ function showAlarm(title, text) {
   $('banner').hidden = false;
 }
 
-function setTarget(kmh, { now = false } = {}) {
+// The user's own speed change (rail, keys, − / +, a remote fix): it takes back control from a plan.
+function setTarget(kmh, opts) {
+  endPlan('manual', true);
+  changeSpeed(kmh, opts);
+}
+
+function changeSpeed(kmh, { now = false } = {}) {
   if (Date.now() < stopHoldUntil) return;
   ui.target = clampSpeed(kmh, tm.range);
   ui.touchedAt = Date.now();
@@ -261,14 +270,91 @@ function renderPresets(connected) {
 async function goPreset(v) {
   buzz();
   if (Date.now() < stopHoldUntil) return;
-  if (running()) return setTarget(v, { now: true });
+  endPlan('manual', true);
+  go(v);
+}
+
+/** Walk at v: change speed if the belt is going, otherwise start it at v. */
+async function go(v) {
+  if (running()) return changeSpeed(v, { now: true });
   ui.startedAt = Date.now();
   ui.target = clampSpeed(v, tm.range); ui.touchedAt = Date.now();
   render();
   try { await tm.start(); await tm.setSpeed(ui.target); } catch (e) {
-    ui.startedAt = 0; render(); toast('Start: ' + e.message);
+    ui.startedAt = 0; endPlan('start'); render(); toast('Start: ' + e.message);
   }
 }
+
+// ---------- hands-free plans ----------
+const planRunner = new PlanRunner();
+/** Run a plan: starts the belt if it's stopped. STOP, − / +, the rail, a preset or a remote press take back control. */
+function startPlan(plan) {
+  if (tm.state !== 'connected') return toast('Connect the treadmill first');
+  if (stopping || Date.now() < stoppingUntil) return toast('Wait for the belt to stop');
+  stopHoldUntil = 0;
+  planRunner.end();
+  const pos = planRunner.start(plan, Date.now());
+  log.add('plan.start', { id: plan.id });
+  go(presets[pos.part.preset]);
+  render();
+}
+/** Stop following the plan (the belt keeps its speed). tell = say so, for manual takeovers. */
+function endPlan(why, tell = false) {
+  const p = planRunner.end();
+  if (!p) return;
+  log.add('plan.end', { id: p.id, why });
+  if (tell) toast("Plan ended: you're in control");
+}
+function planTick() {
+  if (!planRunner.active) return;
+  // The belt stopped some other way (its own button, the remote, it fell asleep): the plan is over.
+  if (!running()) return endPlan('belt');
+  const ev = planRunner.tick(Date.now());
+  if (ev?.next) {
+    const v = presets[ev.next.part.preset];
+    changeSpeed(v, { now: true });
+    navigator.vibrate?.([120, 80, 120]);
+    toast(`${PART_NAMES[ev.next.part.preset]}: ${fmtSpeed(v)} ${speedLabel(unit)}`);
+  } else if (ev?.done) {
+    log.add('plan.done');
+    navigator.vibrate?.([120, 80, 120]);
+    toast('Plan done');
+    emergencyStop();
+  }
+}
+function renderPlan(connected) {
+  const pos = planRunner.position(Date.now());
+  prop('b-plans', 'hidden', !connected || !!pos);
+  prop('plan', 'hidden', !pos);
+  if (!pos) return;
+  const p = planRunner.plan;
+  const u = speedLabel(unit);
+  text('plan-title', `${p.name} · ${fmtTime(pos.totalLeft)} left`);
+  text('plan-now', `${PART_NAMES[pos.part.preset]} ${fmtSpeed(presets[pos.part.preset])} ${u} · ${fmtTime(pos.partLeft)}`);
+  text('plan-next', pos.next ? `Next: ${PART_NAMES[pos.next.preset]} ${fmtSpeed(presets[pos.next.preset])} ${u}` : 'Then the belt stops');
+  style('plan-fill', 'width', ((1 - pos.totalLeft / planSeconds(p)) * 100).toFixed(1) + '%');
+}
+$('b-plan-end').addEventListener('click', () => { buzz(); endPlan('button'); render(); });
+$('b-plans').addEventListener('click', () => {
+  buzz();
+  const u = speedLabel(unit);
+  $('plan-speeds').textContent = 'Your presets: ' + PART_NAMES.map((n, i) => `${n} ${fmtSpeed(presets[i])}`).join(' · ') + ' ' + u;
+  $('plan-list').replaceChildren(...PLANS.map((plan) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn';
+    const top = document.createElement('span'); top.className = 'top';
+    const name = document.createElement('span'); name.textContent = plan.name;
+    const mins = document.createElement('i'); mins.textContent = `${planSeconds(plan) / 60} min`;
+    top.append(name, mins);
+    const about = document.createElement('small'); about.textContent = plan.about;
+    b.append(top, about);
+    b.setAttribute('aria-label', `Start ${plan.name}, ${planSeconds(plan) / 60} minutes: ${plan.about}`);
+    b.addEventListener('click', () => { buzz(); $('plan-sheet').close(); startPlan(plan); });
+    return b;
+  }));
+  $('plan-sheet').showModal();
+});
+$('plan-sheet').addEventListener('click', (e) => { if (e.target === $('plan-sheet')) $('plan-sheet').close(); }); // tap backdrop
 
 document.querySelectorAll('.preset').forEach((b) => {
   let timer = null, long = false;
@@ -339,7 +425,7 @@ tm.addEventListener('gaveup', () => {
   render();
 });
 tm.addEventListener('state', ({ detail: { state } }) => {
-  if (state !== 'connected') tm.remote.reset();
+  if (state !== 'connected') { tm.remote.reset(); endPlan('link'); }
   if (state === 'connected') {
     $('banner').hidden = true;
     if (ui.view === 'connect') show('walk');
@@ -375,6 +461,7 @@ tm.addEventListener('status', ({ detail: ev }) => {
   if (ev.type === 'started') { ui.startedAt = Date.now(); stoppingUntil = 0; tm.remote.started(); }
   if (ev.type === 'targetSpeed') {
     const press = tm.remote.onTarget(ev.speed);
+    if (press) endPlan('remote', true);
     const fix = press && fineRemote && canFix() ? tm.remote.fineStep(press, unit, tm.range) : null;
     if (fix != null) setTarget(fix, { now: true });
     else if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;

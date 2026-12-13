@@ -31,11 +31,15 @@ import app.openpad.ftms.Status
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.stepSpeed
+import app.openpad.ftms.fmtSpeed
 import app.openpad.ftms.fmtTime
 import app.openpad.ftms.Supplement
 import app.openpad.ftms.toHex
 import app.openpad.log.AppLog
 import app.openpad.service.WalkService
+import app.openpad.session.PART_NAMES
+import app.openpad.session.Plan
+import app.openpad.session.PlanRunner
 import app.openpad.session.Reading
 import app.openpad.session.Session
 import app.openpad.session.SessionTracker
@@ -55,6 +59,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** A hands-free plan in progress, as the walk screen shows it. */
+data class PlanUi(
+    val name: String,
+    val part: String,
+    /** This part's speed (km/h). */
+    val kmh: Double,
+    val partLeft: Int,
+    val totalLeft: Int,
+    /** The next part's name and speed, or null in the last part. */
+    val next: String?,
+    val nextKmh: Double?,
+    /** 0..1 through the whole plan. */
+    val progress: Float,
+)
 
 data class Alarm(val title: String, val text: String, val reconnecting: Boolean)
 
@@ -97,6 +116,8 @@ data class WalkUi(
     /** Your weight from Health Connect (kg), used for calories; null = treadmill's figure. */
     val weightKg: Double? = null,
     val weightAllowed: Boolean = false,
+    /** The hands-free plan OpenPad is running, or null. */
+    val plan: PlanUi? = null,
 ) {
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
@@ -132,6 +153,7 @@ class Controller(private val app: Application) {
     private var alarm: Alarm? = null
     private var debounce: Job? = null
     private val pacer = PressPacer()
+    private val planRunner = PlanRunner()
     /** Ticks once a second while a walk is on (or the belt is starting): see [refresh]. */
     private var ticker: Job? = null
     private var stopJob: Job? = null
@@ -179,7 +201,7 @@ class Controller(private val app: Application) {
 
     private fun now() = System.currentTimeMillis()
     private fun running() = speed > 0 || now() - startedAt < 6000
-    private fun needsTick() = (tracker.active && !tracker.held) || running()
+    private fun needsTick() = (tracker.active && !tracker.held) || running() || planRunner.active
 
     fun refresh() {
         val r = running()
@@ -227,6 +249,7 @@ class Controller(private val app: Application) {
             healthStepsToday = hc,
             weightKg = prefs.weightKg,
             weightAllowed = weightAllowed,
+            plan = planUi(),
         )
         // The walk time, the pause countdown, the auto-save and "Starting…" running out need
         // a tick; an idle or paused-and-held app doesn't.
@@ -234,6 +257,7 @@ class Controller(private val app: Application) {
             while (true) {
                 delay(1000)
                 tracker.tick()
+                planTick()
                 refresh()
                 if (!needsTick()) break
             }
@@ -252,7 +276,7 @@ class Controller(private val app: Application) {
             }
             Conn.CONNECTING -> {}
         }
-        if (state != Conn.CONNECTED) tm.remote.reset()
+        if (state != Conn.CONNECTED) { tm.remote.reset(); endPlan("link") }
         if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); if (!tracker.held) tracker.end() }
         refresh()
     }
@@ -281,6 +305,7 @@ class Controller(private val app: Application) {
             Status.Started -> { startedAt = now(); stoppingUntil = 0; tm.remote.started() }
             is Status.TargetSpeed -> {
                 val press = tm.remote.onTarget(ev.kmh)
+                if (press != null) endPlan("remote", tell = true)
                 val fix = press?.takeIf { prefs.fineRemote && canFix() }?.let { tm.remote.fineStep(it, prefs.unit, tm.range.value) }
                 if (fix != null) setTarget(fix, immediate = true)
                 else if (press != null || now() - touchedAt > 2000) target = ev.kmh
@@ -342,6 +367,7 @@ class Controller(private val app: Application) {
 
     // ---------- controls ----------
     fun emergencyStop() {
+        endPlan("stop")
         debounce?.cancel()
         pacer.reset()
         stopHoldUntil = now() + 5000
@@ -409,7 +435,10 @@ class Controller(private val app: Application) {
     }
 
     /** Set the belt's target. The rail waits for the drag to settle (250 ms); presets and fixes go at once. */
-    fun setTarget(kmh: Double, immediate: Boolean = false) = changeSpeed(kmh, if (immediate) 0 else 250)
+    fun setTarget(kmh: Double, immediate: Boolean = false) {
+        endPlan("manual", tell = true)
+        changeSpeed(kmh, if (immediate) 0 else 250)
+    }
 
     private fun changeSpeed(kmh: Double, wait: Long) {
         if (now() < stopHoldUntil) return
@@ -433,22 +462,82 @@ class Controller(private val app: Application) {
     /** − / +: a single press goes out at once; a quick run of presses sends where it ends. */
     fun nudge(dir: Int) {
         if (now() < stopHoldUntil) return
+        endPlan("manual", tell = true)
         val u = _ui.value
         changeSpeed(stepSpeed(target ?: speed.takeIf { it > 0 } ?: u.effectiveRange.min, dir, prefs.unit, tm.range.value), pacer.delayFor())
     }
 
     fun preset(i: Int) {
         if (now() < stopHoldUntil) return
-        val v = prefs.presets[i]
-        if (running()) return setTarget(v, immediate = true)
+        endPlan("manual", tell = true)
+        go(prefs.presets[i])
+    }
+
+    /** Walk at [v]: change speed if the belt is going, otherwise start it at [v]. */
+    private fun go(v: Double) {
+        if (running()) return changeSpeed(v, 0)
         startedAt = now()
         target = clampSpeed(v, tm.range.value); touchedAt = now()
         refresh()
         scope.launch {
             try { tm.start(); tm.setSpeed(target!!) } catch (e: CommandException) {
-                startedAt = 0; refresh(); toast("Start: ${e.message}")
+                startedAt = 0; endPlan("start"); refresh(); toast("Start: ${e.message}")
             }
         }
+    }
+
+    // ---------- hands-free plans ----------
+    /** Run [p]: starts the belt if it's stopped. STOP, − / +, the rail, a preset or a remote press take back control. */
+    fun startPlan(p: Plan) {
+        if (!_ui.value.connected) return toast("Connect the treadmill first")
+        if (stopJob?.isActive == true || now() < stoppingUntil) return toast("Wait for the belt to stop")
+        stopHoldUntil = 0
+        planRunner.end()
+        val pos = planRunner.start(p, now())
+        log.add("plan.start", "id" to p.id)
+        go(prefs.presets[pos.part.preset])
+        refresh()
+    }
+
+    /** Stop following the plan (the belt keeps its speed). [tell] = say so, for manual takeovers. */
+    fun endPlan(why: String, tell: Boolean = false) {
+        val p = planRunner.end() ?: return
+        log.add("plan.end", "id" to p.id, "why" to why)
+        if (tell) toast("Plan ended: you're in control")
+        refresh()
+    }
+
+    private fun planTick() {
+        if (!planRunner.active) return
+        // The belt stopped some other way (its own button, the remote, it fell asleep): the plan is over.
+        if (!running()) return endPlan("belt")
+        when (val ev = planRunner.tick(now())) {
+            is PlanRunner.Event.Next -> {
+                val v = prefs.presets[ev.pos.part.preset]
+                changeSpeed(v, 0)
+                buzzPart()
+                toast("${PART_NAMES[ev.pos.part.preset]}: ${fmtSpeed(v, prefs.unit)} ${prefs.unit.speed}")
+            }
+            PlanRunner.Event.Done -> {
+                log.add("plan.done")
+                buzzPart()
+                toast("Plan done")
+                emergencyStop()
+            }
+            null -> {}
+        }
+    }
+
+    private fun planUi(): PlanUi? {
+        val p = planRunner.plan ?: return null
+        val pos = planRunner.position(now()) ?: return null
+        val presets = prefs.presets
+        return PlanUi(
+            name = p.name, part = PART_NAMES[pos.part.preset], kmh = presets[pos.part.preset],
+            partLeft = pos.partLeft, totalLeft = pos.totalLeft,
+            next = pos.next?.let { PART_NAMES[it.preset] }, nextKmh = pos.next?.let { presets[it.preset] },
+            progress = 1f - pos.totalLeft.toFloat() / p.seconds,
+        )
     }
 
     fun savePreset(i: Int, kmh: Double) {
@@ -602,6 +691,9 @@ class Controller(private val app: Application) {
 
     // ---------- haptics ----------
     private val vibrator get() = app.getSystemService(Vibrator::class.java)
+    private fun buzzPart() {
+        runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 120, 80, 120), -1)) }
+    }
     private fun buzzAlarm() {
         runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 300, 100, 300, 100, 300), -1)) }
     }
