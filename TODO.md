@@ -85,7 +85,8 @@ treadmill firmware; KS Fit has no setting for it either.
 - [ ] Find out where the user sees "Auto" in KS Fit for this pad (screenshot); KS Fit's code shows the switch only when autoSupport = 1
 - [ ] If the remote has a mode key: switch to auto with it, then **Check auto mode** again. Does the value change?
 - [ ] If autoSupport turns out to be 1 (e.g. after KS Fit's later queries: systemInfo, propertyList): add an Auto / Manual switch (a property *set*, belt stopped)
-- [ ] Otherwise, consider an app-side hands-free mode (speed plans run by OpenPad)
+- [x] Otherwise, an app-side hands-free mode: walk screen → **Plans** (both apps). Three built-in plans (warm-up/steady/cool-down 30 min, intervals 30 min, long walk 60 min) built from your three presets; STOP, − / +, the rail, a preset or a remote press ends the plan; the belt stops at the end. See docs/android.md, Hands-free plans
+- [ ] Walk a plan on the C2S: do the speed changes land on time, and does the end STOP feel right?
 
 ## Health Connect (0.3.0)
 - [x] Settings: On (out + in) / Send only / Off
@@ -98,7 +99,7 @@ treadmill firmware; KS Fit has no setting for it either.
 
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
-- Offline caching (service worker)
-- Interval programmes and step or distance goals
+- ~~Offline caching (service worker)~~ (done: `web/sw.js`, network first, cached copy when the server can't be reached)
+- ~~Interval programmes~~ (done as hands-free plans); step or distance goals for a single walk
 - Charts
 - ~~Native Android wrapper for Health Connect sync and screen-off operation~~ (done as a full native app)

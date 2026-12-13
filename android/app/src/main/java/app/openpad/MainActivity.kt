@@ -215,6 +215,8 @@ class MainActivity : ComponentActivity() {
                 setLayout = c::setWalkLayout,
                 saveNow = c::saveNow,
                 hold = c::holdWalk,
+                startPlan = c::startPlan,
+                endPlan = { c.endPlan("button") },
                 cancel = c::disconnect,
             )
         }

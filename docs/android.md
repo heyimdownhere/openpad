@@ -60,7 +60,8 @@ android/app/src/main/java/app/openpad/
 ├── ble/GattQueue.kt      One GATT operation at a time (Android requirement)
 ├── ble/Treadmill.kt      Connect, discover, subscribe, auto-reconnect with backoff
 ├── ble/Scanner.kt        Finds FTMS / "KS-" devices
-├── session/              SessionTracker (port of session.js), totals, CSV
+├── session/              SessionTracker (port of session.js), totals, CSV,
+│                         Plan.kt: hands-free plans (port of plan.js)
 ├── data/Store.kt         SQLite history + preferences
 ├── log/AppLog.kt         Scrubbed ring-buffer log (port of log.js)
 ├── service/WalkService   Foreground service + notification controls + alerts
@@ -142,7 +143,34 @@ for real. Demo walks are never saved to History. Tap **Exit** in the header to l
 - Health Connect export (opt-in; stays on the phone, but shares with other apps).
 - Quick Settings tile / home-screen widget for STOP.
 - Volume keys as − / + while the app is open.
-- Interval programmes and step goals.
+- Step or distance goals for a single walk.
+
+## Hands-free plans
+
+The C2S has no auto mode of its own (modeStatus `0x0000`), so OpenPad runs a
+few built-in speed plans itself. Walk screen → **Plans** (header, shown while
+connected) → pick one:
+
+| Plan | Parts |
+|---|---|
+| Warm-up, steady, cool-down (30 min) | 5 min easy · 20 min steady · 5 min easy |
+| Intervals (30 min) | 5 min easy · 5 × (3 min steady, 1 min brisk) · 5 min easy |
+| Long walk (60 min) | 5 min easy · 50 min steady · 5 min easy |
+
+Easy / steady / brisk are your three presets, so plans follow your own speeds
+(edit a preset and the plan uses the new speed from its next part). Picking a
+plan starts the belt if it's stopped. A card above the presets shows the part,
+its speed and time left, what comes next, and **End**. Each new part buzzes
+and shows a toast. At the end the belt stops (normal STOP) and the walk saves
+as usual.
+
+Control always goes back to you: **STOP** (screen or notification), − / +,
+the rail, a preset or a remote press ends the plan at once; the belt keeps
+its current speed except for STOP. Losing the link, or the belt stopping any
+other way, ends it too. Plans are not remembered across app restarts. Logic:
+`session/Plan.kt` ⇄ `web/js/plan.js`, tested in `PlanTest.kt` and
+`web/test/plan.test.js`. Log lines: `plan.start id=`, `plan.end id= why=`,
+`plan.done`.
 
 ## Remote steps
 
