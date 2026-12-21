@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16 Live Update: the walk notification goes to the top of the lock screen. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Health Connect (optional, Settings): write walks, read today's steps. Stays on the phone. -->
@@ -75,6 +77,18 @@
             android:name=".service.WalkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Quick Settings STOP. Only the system can bind it. -->
+        <service
+            android:name=".service.StopTile"
+            android:exported="true"
+            android:icon="@drawable/ic_stop"
+            android:label="Stop belt"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- No EmojiCompat: it would look up a downloadable emoji font (Play Services) at
              every cold start. OpenPad's few symbols (✎ ☰ ⚙) are in the system fonts. -->

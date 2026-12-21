@@ -368,7 +368,9 @@ private fun SpeedRail(value: Double, range: SpeedRange, unit: SpeedUnit, enabled
         Box(Modifier.align(Alignment.BottomStart).offset(x = 10.dp, y = -(h * f) + 4.dp).width(30.dp).height(8.dp)
             .clip(RoundedCornerShape(4.dp)).background(androidx.compose.ui.graphics.Color.White))
         // Marks every 0.5 mph (1 km/h): a number and a tick on the right edge.
-        marks.forEachIndexed { i, m ->
+        // Skipped while the rail is shorter than one label (Android can measure it at 0 height while
+        // the window resizes or goes to the background): the clamp below would have an empty range and crash.
+        if (h >= 24.dp) marks.forEachIndexed { i, m ->
             val mf = fracOf(marksKmh[i])
             val onFill = value > 0 && mf <= f
             val whole = kotlin.math.abs(m - Math.round(m)) < 1e-6

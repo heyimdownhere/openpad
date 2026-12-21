@@ -5,15 +5,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.openpad.health.Health
+import app.openpad.service.StopTile
 import app.openpad.health.HealthSync
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -107,6 +111,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Android's own "add this tile?" dialog. */
+    private fun addStopTile() {
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(this, StopTile::class.java), "Stop belt", Icon.createWithResource(this, R.drawable.ic_stop), mainExecutor,
+        ) { r ->
+            when (r) {
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> controller.toast("Added to Quick Settings")
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> controller.toast("Already in Quick Settings")
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> Unit // the user said no
+                else -> controller.toast("Couldn't add it. Edit Quick Settings and drag in Stop belt.")
+            }
+        }
+    }
+
     private fun hasBt() = btPerms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     /** Make sure we have permission and Bluetooth is on, then run [then]. */
@@ -186,6 +204,10 @@ class MainActivity : ComponentActivity() {
             view.keepScreenOn = ui.sessionActive || ui.running
             onDispose { view.keepScreenOn = false }
         }
+        // Mid-walk the walk screen stays over the lock screen, so STOP needs no unlock.
+        // Only that screen: History and Settings still ask for the unlock.
+        val overLock = page == null && (ui.running || ui.alarm != null || (ui.sessionActive && !ui.held))
+        LaunchedEffect(overLock) { setShowWhenLocked(overLock) }
         BackHandler(page != null) { page = null }
 
         val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -248,6 +270,7 @@ class MainActivity : ComponentActivity() {
                                 theme = c::setTheme,
                                 stepGoal = c::setStepGoal,
                                 fineRemote = c::setFineRemote,
+                                addStopTile = ::addStopTile,
                                 copyLog = {
                                     getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))
