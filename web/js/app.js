@@ -5,6 +5,7 @@ import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 import { PLANS, PART_NAMES, planSeconds, PlanRunner } from './plan.js';
+import { GoalRunner, goalDistance, DEFAULT_GOAL_M } from './goal.js';
 import { fineSupported } from './remote.js';
 
 const VERSION = '0.2.3';
@@ -66,7 +67,7 @@ const tracker = new SessionTracker({
     try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
   },
 });
-setInterval(() => { tracker.tick(); planTick(); syncWalk(); render(); }, 1000);
+setInterval(() => { tracker.tick(); planTick(); goalTick(); syncWalk(); render(); }, 1000);
 
 // The walk in progress is kept in localStorage (every few seconds, and at once when it starts,
 // stops, is held or ends) so closing or reloading the page can't lose it.
@@ -161,6 +162,7 @@ function render() {
   renderSlider(canAdjust);
   renderPresets(connected);
   renderPlan(connected);
+  renderGoal();
 }
 
 // ---------- speed slider (vertical, right-thumb rail) ----------
@@ -296,7 +298,11 @@ async function go(v) {
   ui.startedAt = Date.now();
   ui.target = clampSpeed(v, tm.range); ui.touchedAt = Date.now();
   render();
-  try { await tm.start(); await tm.setSpeed(ui.target); } catch (e) {
+  try {
+    await tm.start();
+    if (Date.now() < stopHoldUntil) return; // STOP came in between: never send a speed after it
+    await tm.setSpeed(ui.target);
+  } catch (e) {
     ui.startedAt = 0; endPlan('start'); render(); toast('Start: ' + e.message);
   }
 }
@@ -308,19 +314,111 @@ function startPlan(plan) {
   if (tm.state !== 'connected') return toast('Connect the treadmill first');
   if (stopping || Date.now() < stoppingUntil) return toast('Wait for the belt to stop');
   stopHoldUntil = 0;
-  planRunner.end();
+  endPlan('plan');
   const pos = planRunner.start(plan, Date.now());
   log.add('plan.start', { id: plan.id });
   go(presets[pos.part.preset]);
   render();
 }
-/** Stop following the plan (the belt keeps its speed). tell = say so, for manual takeovers. */
+/** Stop following the plan or goal (the belt keeps its speed). tell = say so, for manual takeovers. */
 function endPlan(why, tell = false) {
   const p = planRunner.end();
-  if (!p) return;
-  log.add('plan.end', { id: p.id, why });
-  if (tell) toast("Plan ended: you're in control");
+  const g = goalRunner.end();
+  if (p) log.add('plan.end', { id: p.id, why });
+  if (g) log.add('goal.end', { kind: g.kind, why });
+  if (tell && (p || g)) toast(`${p ? 'Plan' : 'Goal'} ended: you're in control`);
 }
+
+// ---------- a goal for this walk ----------
+const goalRunner = new GoalRunner();
+const walkNow = () => {
+  const s = tracker.summary();
+  return { distance: s?.distance ?? 0, steps: s?.steps ?? null, seconds: s?.seconds ?? 0, stepsToday: 0 };
+};
+/**
+ * Watch goal on this walk. A moving belt keeps its speed; a stopped one starts at preset i,
+ * because the user just pressed Start. The same things that end a plan end a goal, and from
+ * then on nothing here touches the belt.
+ */
+function startGoal(goal, i) {
+  if (tm.state !== 'connected') return toast('Connect the treadmill first');
+  if (stopping || Date.now() < stoppingUntil) return toast('Wait for the belt to stop');
+  endPlan('goal');
+  if (!goalRunner.start(goal, walkNow())) { toast("You've already walked that far"); return render(); }
+  log.add('goal.start', { kind: goal.kind, stop: goal.stop });
+  if (!running()) { stopHoldUntil = 0; go(presets[i]); }
+  render();
+}
+function goalTick() {
+  const g = goalRunner.goal;
+  if (!g) return;
+  // The belt stopped some other way (its own button, the remote, it fell asleep): the goal is over.
+  if (!running()) return endPlan('belt');
+  if (goalRunner.tick(walkNow()) !== 'reached') return;
+  log.add('goal.reached', { stop: g.stop });
+  navigator.vibrate?.([120, 80, 120]);
+  toast(`Goal reached: ${fmtDist(g.amount)} ${distLabel(unit)}${g.stop ? '' : '. The belt is still going.'}`);
+  if (g.stop) emergencyStop();
+}
+function renderGoal() {
+  const pos = goalRunner.position(walkNow());
+  prop('goal', 'hidden', !pos);
+  if (!pos) return;
+  const g = goalRunner.goal;
+  text('goal-title', `Goal · ${fmtDist(g.amount)} ${distLabel(unit)}`);
+  text('goal-now', `${fmtDist(pos.left)} ${distLabel(unit)} to go`);
+  text('goal-next', g.stop ? 'Then the belt stops' : 'Then OpenPad tells you');
+  style('goal-fill', 'width', (pos.progress * 100).toFixed(1) + '%');
+}
+$('b-goal-end').addEventListener('click', () => { buzz(); endPlan('button'); render(); });
+
+// The goal sheet: remembers the last choice, so the usual one is a single tap on Start.
+const GOAL_KEY = 'openpad.goal';
+const pick = (() => {
+  try {
+    const g = JSON.parse(localStorage.getItem(GOAL_KEY));
+    if (Number.isInteger(g?.amount) && g.amount > 0 && g.amount <= 100000 && typeof g.stop === 'boolean') return { amount: g.amount, stop: g.stop, preset: 1 };
+  } catch { /* fall through */ }
+  return { amount: DEFAULT_GOAL_M, stop: true, preset: 1 };
+})();
+function renderGoalSheet() {
+  const walked = walkNow().distance;
+  $('g-val').textContent = distIn(pick.amount, unit).toFixed(1);
+  $('g-unit').textContent = unit === 'mph' ? 'miles' : 'km';
+  $('g-walked').hidden = !walked;
+  $('g-walked').textContent = `Counts this whole walk: ${fmtDist(walked)} ${distLabel(unit)} so far.`;
+  document.querySelectorAll('#g-stop [data-stop]').forEach((b) => b.classList.toggle('sel', (b.dataset.stop === '1') === pick.stop));
+  $('g-start-at').hidden = running();
+  $('g-start-label').textContent = `Start at (${speedLabel(unit)})`;
+  document.querySelectorAll('#g-presets [data-i]').forEach((b) => {
+    b.textContent = fmtSpeed(presets[+b.dataset.i]);
+    b.classList.toggle('sel', +b.dataset.i === pick.preset);
+  });
+  $('g-keeps').hidden = !running();
+  $('g-go').textContent = running() ? 'Set goal' : 'Start belt';
+  $('g-go').disabled = pick.amount <= walked;
+}
+function stepGoalDistance(d) { buzz(); pick.amount = goalDistance(pick.amount, d, unit); renderGoalSheet(); }
+$('g-up').addEventListener('click', () => stepGoalDistance(+1));
+$('g-down').addEventListener('click', () => stepGoalDistance(-1));
+document.querySelectorAll('#g-stop [data-stop]').forEach((b) => b.addEventListener('click', () => { buzz(); pick.stop = b.dataset.stop === '1'; renderGoalSheet(); }));
+document.querySelectorAll('#g-presets [data-i]').forEach((b) => b.addEventListener('click', () => { buzz(); pick.preset = +b.dataset.i; renderGoalSheet(); }));
+$('b-goal').addEventListener('click', () => {
+  buzz();
+  $('plan-sheet').close();
+  pick.amount = goalDistance(pick.amount, 0, unit);
+  pick.preset = 1;
+  renderGoalSheet();
+  $('goal-sheet').showModal();
+});
+$('g-go').addEventListener('click', () => {
+  buzz();
+  $('goal-sheet').close();
+  localStorage.setItem(GOAL_KEY, JSON.stringify({ amount: pick.amount, stop: pick.stop }));
+  startGoal({ kind: 'distance', amount: pick.amount, stop: pick.stop }, pick.preset);
+});
+$('goal-sheet').addEventListener('click', (e) => { if (e.target === $('goal-sheet')) $('goal-sheet').close(); }); // tap backdrop
+
 function planTick() {
   if (!planRunner.active) return;
   // The belt stopped some other way (its own button, the remote, it fell asleep): the plan is over.
@@ -340,7 +438,7 @@ function planTick() {
 }
 function renderPlan(connected) {
   const pos = planRunner.position(Date.now());
-  prop('b-plans', 'hidden', !connected || !!pos);
+  prop('b-plans', 'hidden', !connected || !!pos || goalRunner.active);
   prop('plan', 'hidden', !pos);
   if (!pos) return;
   const p = planRunner.plan;
@@ -441,7 +539,11 @@ tm.addEventListener('gaveup', () => {
   render();
 });
 tm.addEventListener('state', ({ detail: { state } }) => {
-  if (state !== 'connected') { tm.remote.reset(); endPlan('link'); }
+  if (state !== 'connected') {
+    tm.remote.reset();
+    if (goalRunner.goal?.stop && tm.wanted) toast("Goal ended: connection lost. OpenPad won't stop the belt.");
+    endPlan('link');
+  }
   if (state === 'connected') {
     $('banner').hidden = true;
     if (ui.view === 'connect') show('walk');

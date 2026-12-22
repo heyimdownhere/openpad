@@ -4,7 +4,7 @@
 const CACHE = 'openpad-v1';
 const ASSETS = [
   './', 'index.html', 'manifest.json', 'icon.svg', 'css/app.css',
-  'js/app.js', 'js/ftms.js', 'js/log.js', 'js/parse.js', 'js/plan.js',
+  'js/app.js', 'js/ftms.js', 'js/goal.js', 'js/log.js', 'js/parse.js', 'js/plan.js',
   'js/remote.js', 'js/session.js', 'js/store.js', 'js/units.js',
 ];
 
