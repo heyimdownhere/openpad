@@ -47,7 +47,7 @@ OpenPad 0.2.1 was installed for this test (0.2.2 now).
 - [x] Close KS Fit, open OpenPad → **Find treadmill** → tap **KS-AP-C2S**
 - [ ] Belt stopped for 30 s (does anything arrive on the extra services?)
 - [x] Walk: tap a preset, try the slider and + / −, change speed at least once
-- [ ] Lock the phone and press **STOP** on the notification
+- [x] Lock the phone and press **STOP** on the notification: works on the S25 Ultra since 0.5.1 (2026-12-22); before that the notification was "silent" and Samsung hid it there. The Quick Settings tile works too
 - [x] Belt stopped: Settings → Developer → **Read error code** (send once): no reply until the unlock; with it, error code 0 (2026-12-07, docs/private-channel.md)
 - [x] Settings → Troubleshooting log → **Copy**, and paste it to Claude to decode
 

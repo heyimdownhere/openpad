@@ -85,7 +85,8 @@ control + stop → bare `08`. STOP is *urgent*: it cancels the in-flight command
 and anything queued, and speed changes are refused for 5 s afterwards. If all
 methods fail, you get the full-screen alarm and an alert notification.
 
-The notification's STOP runs the same code, and works from the lock screen
+The walk notification makes no sound, but isn't a "silent" one: Samsung hides
+those on the lock screen (seen 2026-12-22). The notification's STOP runs the same code, and works from the lock screen
 without unlocking. On Android 16+ the notification asks to be a Live Update
 while the belt runs, which puts it at the top of the lock screen (the phone
 decides whether to honour that).

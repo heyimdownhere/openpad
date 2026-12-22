@@ -37,7 +37,8 @@ class WalkService : Service() {
         const val ACTION_FASTER = "app.openpad.FASTER"
         const val ACTION_SLOWER = "app.openpad.SLOWER"
         const val ACTION_DISCONNECT = "app.openpad.DISCONNECT"
-        private const val CH_WALK = "walk"
+        private const val CH_WALK = "walk.lock"
+        private const val CH_WALK_OLD = "walk" // before 0.5.1: "silent", which many phones hide on the lock screen
         private const val CH_ALERT = "alert"
         private const val CH_GOAL = "goal"
         private const val ID_WALK = 1
@@ -55,7 +56,13 @@ class WalkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        nm.createNotificationChannel(NotificationChannel(CH_WALK, "Walking", NotificationManager.IMPORTANCE_LOW).apply {
+        // DEFAULT, not LOW: Samsung (and others) hide silent notifications on the lock screen, and
+        // STOP has to show there. No sound or vibration, so it still doesn't make noise. A channel's
+        // importance can't be raised once it exists, hence the new id.
+        nm.deleteNotificationChannel(CH_WALK_OLD)
+        nm.createNotificationChannel(NotificationChannel(CH_WALK, "Walking", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
+            enableVibration(false)
             description = "Speed and controls while connected"
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC

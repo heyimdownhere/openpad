@@ -116,25 +116,26 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
         // header
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(48.dp)) {
             val dot = when (ui.conn) { Conn.CONNECTED -> pal.ok; Conn.CONNECTING -> pal.warn; Conn.DISCONNECTED -> pal.dim }
-            Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                when (ui.conn) {
-                    Conn.CONNECTED -> ui.deviceName ?: "Connected"
-                    Conn.CONNECTING -> "Connecting…"
-                    Conn.DISCONNECTED -> if (ui.wanted) "Reconnecting…" else "Disconnected"
-                },
-                color = pal.dim, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (ui.demo) {
-                Text("  DEMO", color = pal.warn, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Exit", color = pal.accent) }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when (ui.conn) {
+                        Conn.CONNECTED -> ui.deviceName ?: "Connected"
+                        Conn.CONNECTING -> "Connecting…"
+                        Conn.DISCONNECTED -> if (ui.wanted) "Reconnecting…" else "Disconnected"
+                    },
+                    color = pal.dim, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (ui.demo) {
+                    Text("  DEMO", color = pal.warn, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Exit", color = pal.accent) }
+                }
+                if (!ui.connected && !ui.running) {
+                    androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Cancel", color = pal.accent) }
+                }
             }
-            if (!ui.connected && !ui.running) {
-                androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Cancel", color = pal.accent) }
-            }
-            Spacer(Modifier.weight(1f))
             if (ui.connected && ui.plan == null && ui.goal == null) PadButton("Plans", { choosingPlan = true }, height = 40.dp, fontSize = 15.sp, radius = 12.dp,
                 label = "Plans and goals for this walk")
             IconText("✎", "Customize screen", { customizing = true })
