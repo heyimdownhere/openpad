@@ -77,6 +77,30 @@ test('held walk does not save on its own and carries on when the belt restarts',
   assert.equal(ended.length, 1); assert.equal(done.seconds, 91); assert.equal(done.distance, 90);
 });
 
+test('walk closed mid-walk comes back paused and saves after the grace', () => {
+  const c = clock(); const ended = [];
+  const a = new SessionTracker({ now: c.now, grace: 60_000 });
+  for (let i = 0; i <= 40; i++) { c.t = i * 1000; a.update({ speed: 3.6, distance: i }); }
+  const snap = a.snapshot(); // the page closes here with the belt moving
+  const b = new SessionTracker({ now: c.now, grace: 60_000, onEnd: (x) => ended.push(x) });
+  c.t = 50_000; assert.ok(b.restore(snap));
+  assert.equal(b.held, false); assert.equal(b.msUntilSave(), 50_000);
+  assert.deepEqual(b.summary(), a.summary(), "the dead time isn't counted");
+  c.t = 99_000; assert.equal(b.tick(), null);
+  c.t = 100_000; assert.equal(b.tick().seconds, 40); assert.equal(ended.length, 1);
+});
+
+test('walk closed mid-walk carries on if the belt is still moving', () => {
+  const c = clock();
+  const a = new SessionTracker({ now: c.now, grace: 60_000 });
+  for (let i = 0; i <= 40; i++) { c.t = i * 1000; a.update({ speed: 3.6, distance: i }); }
+  const b = new SessionTracker({ now: c.now, grace: 60_000 });
+  c.t = 45_000; assert.ok(b.restore(a.snapshot()));
+  c.t = 46_000; b.update({ speed: 3.6, distance: 46 });
+  c.t = 47_000; const s = b.update({ speed: 3.6, distance: 47 });
+  assert.equal(s.seconds, 41); assert.equal(s.distance, 47);
+});
+
 test('held walk survives a snapshot and restore', () => {
   const c = clock();
   const a = new SessionTracker({ now: c.now });

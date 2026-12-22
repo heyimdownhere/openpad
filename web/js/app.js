@@ -5,6 +5,7 @@ import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 import { PLANS, PART_NAMES, planSeconds, PlanRunner } from './plan.js';
+import { fineSupported } from './remote.js';
 
 const VERSION = '0.2.3';
 const $ = (id) => document.getElementById(id);
@@ -57,7 +58,7 @@ document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('clic
 const tracker = new SessionTracker({
   onEnd: async (s) => {
     ui.lastSummary = s;
-    localStorage.removeItem(HELD_KEY);
+    dropWalk();
     const presses = tm.remote.takeCount();
     if (presses) log.add('remote.walk', { presses });
     log.add('session.saved');
@@ -65,27 +66,42 @@ const tracker = new SessionTracker({
     try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
   },
 });
-setInterval(() => { tracker.tick(); planTick(); render(); }, 1000);
+setInterval(() => { tracker.tick(); planTick(); syncWalk(); render(); }, 1000);
 
-// A held walk is kept in localStorage so it survives the page being closed.
+// The walk in progress is kept in localStorage (every few seconds, and at once when it starts,
+// stops, is held or ends) so closing or reloading the page can't lose it.
+// The key name dates from when only held walks were kept.
 const HELD_KEY = 'openpad.heldWalk';
+const WALK_SAVE_MS = 5000;
+let walkKey = null; let walkSavedAt = 0;
+function dropWalk() { localStorage.removeItem(HELD_KEY); walkKey = null; }
+function syncWalk() {
+  const s = tracker.current;
+  if (!s) { if (walkKey !== null || localStorage.getItem(HELD_KEY)) dropWalk(); return; }
+  const key = `${s.held}|${s.lastSpeed > 0}|${s.start}`;
+  if (key === walkKey && Date.now() - walkSavedAt < WALK_SAVE_MS) return;
+  try { localStorage.setItem(HELD_KEY, tracker.snapshot()); walkKey = key; walkSavedAt = Date.now(); }
+  catch (e) { log.add('store.error', { msg: e.message }); }
+}
 if (localStorage.getItem(HELD_KEY)) {
+  // A walk that wasn't held comes back paused; it saves to History once its pause runs out.
   const ok = tracker.restore(localStorage.getItem(HELD_KEY));
-  log.add('session.restore', { ok });
+  log.add('session.restore', { ok, held: tracker.held });
   if (!ok) localStorage.removeItem(HELD_KEY);
 }
 function holdWalk() {
   if (running()) return toast('Stop the belt first');
   if (!tracker.hold()) return;
   log.add('session.hold');
-  localStorage.setItem(HELD_KEY, tracker.snapshot());
+  syncWalk();
   render();
 }
 function finishWalk() {
   if (!tracker.current) return;
   if (running()) return toast('Stop the belt first');
   log.add('session.savenow');
-  if (!tracker.end()) { localStorage.removeItem(HELD_KEY); toast('Walk under 30 seconds: not saved'); }
+  if (!tracker.end()) toast('Walk under 30 seconds: not saved');
+  syncWalk();
   render();
 }
 $('b-hold').addEventListener('click', () => { buzz(); holdWalk(); });
@@ -450,8 +466,10 @@ tm.addEventListener('data', ({ detail: d }) => {
     if (Date.now() - ui.touchedAt > 2000) ui.target = d.speed > 0 ? d.speed : ui.target;
   }
   const before = tracker.current;
+  const wasHeld = tracker.held;
   tracker.update(ui.reading);
-  if (!tracker.held && tracker.current && localStorage.getItem(HELD_KEY)) { localStorage.removeItem(HELD_KEY); log.add('session.resume'); }
+  if (wasHeld && !tracker.held) log.add('session.resume');
+  syncWalk();
   if (!before && tracker.current) { ui.lastSummary = null; holdWake(); }
   render();
 });
@@ -462,7 +480,7 @@ tm.addEventListener('status', ({ detail: ev }) => {
   if (ev.type === 'targetSpeed') {
     const press = tm.remote.onTarget(ev.speed);
     if (press) endPlan('remote', true);
-    const fix = press && fineRemote && canFix() ? tm.remote.fineStep(press, unit, tm.range) : null;
+    const fix = press && fineRemote && fineOk() && canFix() ? tm.remote.fineStep(press, unit, tm.range) : null;
     if (fix != null) setTarget(fix, { now: true });
     else if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
   }
@@ -475,9 +493,15 @@ let fineRemote = localStorage.getItem('openpad.fineRemote') === '1';
 /** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
 const canFix = () => ui.speed > 0 && Date.now() - ui.startedAt >= 6000 && Date.now() >= stoppingUntil &&
   Date.now() >= stopHoldUntil && !stopping;
+const fineOk = () => fineSupported(tm.device?.name);
 function renderFine() {
   const big = unit === 'mph' ? '0.5 mph' : '0.8 km/h';
   const small = '0.1 ' + speedLabel(unit);
+  $('fine-row').hidden = !fineOk();
+  if (!fineOk()) {
+    $('fine-hint').textContent = `Each press of the treadmill's remote changes speed by ${big}, as set in its firmware. Smaller steps aren't offered: this treadmill puts its own step back when OpenPad changes it.`;
+    return;
+  }
   document.querySelectorAll('#fine-row [data-fine]').forEach((b) => {
     const on = b.dataset.fine === '1';
     b.textContent = on ? `Fine · ${small}` : `Normal · ${big}`;

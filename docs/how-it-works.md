@@ -190,8 +190,9 @@ didn't send recently, and that isn't on the way to one it sent, is a press:
 logged as `remote.press src=status from=… to=…` (km/h). If the treadmill sends
 no such event, the belt moving away from OpenPad's target while OpenPad sent
 nothing is logged as `remote.press src=data dir=up|down` (log only, never acted
-on). Each saved walk adds `remote.walk presses=n`. Whether the C2S sends `0x05`
-for remote presses is still to be checked on the treadmill.
+on). Each saved walk adds `remote.walk presses=n`. The C2S (firmware V74.02.26)
+sends `0x05` at once for every press, so its presses log as `src=status`; each
+is 0.8 km/h on the firmware's own grid (2.4 → 3.2 → 4.0).
 
 **Fine remote steps** (Settings → Remote steps → Fine, off by default): when a
 `src=status` press arrives while walking, OpenPad sends the previous target
@@ -199,7 +200,10 @@ for remote presses is still to be checked on the treadmill.
 starts toward the remote's 0.5 mph step before the correction lands. It never
 acts on `src=data`, while starting or stopping, or within 5 s of STOP, and it
 pauses itself (`remote.fine.paused`) after 8 fixes in 10 s until the belt
-stops.
+stops. **Not offered on the C2S** (nor in the demo): tested 2026-12-13, it
+accepts the corrected speed, then 1–3.5 s later sends its own big-step target
+again and the belt settles there. The firmware keeps its own target and steps
+from it, whatever OpenPad set (`fineSupported` decides by the treadmill's name).
 
 ---
 

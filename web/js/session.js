@@ -81,16 +81,20 @@ export class SessionTracker {
     return Math.max(0, this.grace - (this.now() - s.lastMoving));
   }
 
-  /** The current walk as JSON text, so a held walk survives the page being closed. */
+  /** The current walk as JSON text, so it survives the page being closed. */
   snapshot() { return this.current ? JSON.stringify(this.current) : null; }
 
-  /** Bring back a walk from snapshot(). Returns false (and changes nothing) if the text is unreadable. */
+  /**
+   * Bring back a walk from snapshot(). It comes back paused (the page was closed, so the belt's
+   * speed since is unknown): a held walk keeps waiting, any other saves itself `grace` after
+   * the belt last moved. Returns false (and changes nothing) if the text is unreadable.
+   */
   restore(text) {
     try {
       const o = JSON.parse(text);
       if (typeof o?.start !== 'number' || !o.dist || !o.energy || !o.steps) return false;
       const counter = (c) => Object.assign(new Counter(), { total: +c.total || 0, last: c.last ?? null });
-      this.current = { ...o, dist: counter(o.dist), energy: counter(o.energy), steps: counter(o.steps) };
+      this.current = { ...o, lastSpeed: 0, dist: counter(o.dist), energy: counter(o.energy), steps: counter(o.steps) };
       return true;
     } catch { return false; }
   }

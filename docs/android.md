@@ -65,6 +65,7 @@ android/app/src/main/java/app/openpad/
 ├── data/Store.kt         SQLite history + preferences
 ├── log/AppLog.kt         Scrubbed ring-buffer log (port of log.js)
 ├── service/WalkService   Foreground service + notification controls + alerts
+├── service/StopTile      Quick Settings STOP tile
 ├── Controller.kt         App state and actions (port of app.js)
 ├── MainActivity.kt       Permissions, navigation, alarm overlay, file export
 └── ui/                   Compose screens: Walk, Connect, History, Settings
@@ -83,7 +84,19 @@ and anything queued, and speed changes are refused for 5 s afterwards. If all
 methods fail, you get the full-screen alarm and an alert notification.
 
 The notification's STOP runs the same code, and works from the lock screen
-without unlocking.
+without unlocking. On Android 16+ the notification asks to be a Live Update
+while the belt runs, which puts it at the top of the lock screen (the phone
+decides whether to honour that).
+
+If OpenPad was on screen when the phone locked mid-walk, the walk screen itself
+shows over the lock screen when the display wakes, big STOP included. It goes
+away when the walk is paused or saved, and History and Settings still need the
+unlock.
+
+The **Stop belt** Quick Settings tile (Settings → Lock screen STOP → Add to
+Quick Settings) runs the same STOP from any app and from the lock screen, unless
+the phone blocks Quick Settings while locked. With the belt stopped, a tap opens
+OpenPad instead; it never starts the belt.
 
 ## Build and install
 
@@ -141,7 +154,7 @@ for real. Demo walks are never saved to History. Tap **Exit** in the header to l
 ## Not yet (ideas)
 
 - Health Connect export (opt-in; stays on the phone, but shares with other apps).
-- Quick Settings tile / home-screen widget for STOP.
+- Home-screen widget for STOP.
 - Volume keys as − / + while the app is open.
 - Step or distance goals for a single walk.
 
@@ -178,8 +191,9 @@ The physical remote changes speed by 0.5 mph per press (set in the treadmill's
 firmware). Settings → **Remote steps → Fine** makes each press a 0.1 mph step
 instead, while OpenPad is connected: when the treadmill reports a target it
 didn't get from OpenPad, OpenPad sends the previous target ± 0.1. It only works
-if the treadmill reports remote presses (FTMS status `0x05`); the log shows
-`remote.press src=status` when it does. Details: [how-it-works.md](how-it-works.md#43-events-fitness-machine-status-0x2ada).
+if the treadmill reports remote presses (FTMS status `0x05`) and lets OpenPad's
+speed stand; the log shows `remote.press src=status` when it reports them. The
+C2S reports them but puts its own step back, so on the C2S the choice is hidden. Details: [how-it-works.md](how-it-works.md#43-events-fitness-machine-status-0x2ada).
 
 ## Debug build for local testing
 

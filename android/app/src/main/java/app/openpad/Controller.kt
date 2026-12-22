@@ -14,6 +14,7 @@ import app.openpad.ble.Conn
 import app.openpad.ble.Found
 import app.openpad.ble.Scanner
 import app.openpad.ble.Treadmill
+import app.openpad.ble.fineSupported
 import app.openpad.data.DEFAULT_PRESETS
 import app.openpad.data.DEFAULT_STEP_GOAL
 import app.openpad.data.Prefs
@@ -99,6 +100,8 @@ data class WalkUi(
     val listenPrivate: Boolean = false,
     /** Each remote press becomes a 0.1 step instead of the treadmill's 0.5 mph. */
     val fineRemote: Boolean = false,
+    /** False for treadmills that put their own remote step back (the C2S): Fine is hidden. */
+    val fineSupported: Boolean = true,
     val hasLastDevice: Boolean = false,
     val lastDeviceName: String? = null,
     val wanted: Boolean = false,
@@ -122,6 +125,9 @@ data class WalkUi(
     val connected get() = conn == Conn.CONNECTED
     val effectiveRange get() = range ?: SpeedRange.DEFAULT
 }
+
+/** How often a walk in progress is written to the phone while nothing else changes. */
+private const val WALK_SAVE_MS = 5_000L
 
 class Controller(private val app: Application) {
     val scope = MainScope()
@@ -159,15 +165,30 @@ class Controller(private val app: Application) {
     private var stopJob: Job? = null
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
-    /** A held walk is kept here so it survives the app being closed. */
-    private val heldFile = File(app.filesDir, "held-walk.txt")
-    private var heldSaved = false
-    private fun dropHeld() { if (heldSaved) { heldFile.delete(); heldSaved = false } }
+    /**
+     * The walk in progress is kept here (every few seconds, and at once when it starts, stops,
+     * is held or ends) so a crash, an update or Android closing the app can't lose it.
+     * The file name dates from when only held walks were kept.
+     */
+    private val walkFile = File(app.filesDir, "held-walk.txt")
+    private var walkSaved = false
+    private var walkSavedAt = 0L
+    private var walkKey: Any? = null
+    private fun dropWalk() { if (walkSaved) { walkFile.delete(); walkSaved = false }; walkKey = null }
+    private fun syncWalk() {
+        if (!tracker.active || sessionIsDemo) return dropWalk()
+        val key = Triple(tracker.held, speed > 0, tracker.summary()?.start)
+        val t = now()
+        if (key == walkKey && t - walkSavedAt < WALK_SAVE_MS) return
+        val text = tracker.snapshot() ?: return dropWalk()
+        runCatching { walkFile.writeText(text); walkSaved = true; walkSavedAt = t; walkKey = key }
+            .onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
+    }
 
     private val tracker = SessionTracker(onEnd = { raw ->
         val s = raw.withWeight(prefs.weightKg)
         lastSummary = s
-        dropHeld()
+        dropWalk()
         tm.remote.takeCount().let { if (it > 0) log.add("remote.walk", "presses" to it) }
         if (sessionIsDemo) { log.add("session.demo"); toast("Demo walk ended (not saved)"); return@SessionTracker }
         log.add("session.saved")
@@ -183,10 +204,11 @@ class Controller(private val app: Application) {
 
     init {
         log.add("app.start", "v" to BuildConfig.VERSION_NAME, "android" to Build.VERSION.SDK_INT)
-        if (heldFile.exists()) {
-            val ok = runCatching { tracker.restore(heldFile.readText()) }.getOrDefault(false)
-            log.add("session.restore", "ok" to ok)
-            if (ok) heldSaved = true else heldFile.delete()
+        if (walkFile.exists()) {
+            // A walk that wasn't held comes back paused; it saves to History once its pause runs out.
+            val ok = runCatching { tracker.restore(walkFile.readText()) }.getOrDefault(false)
+            log.add("session.restore", "ok" to ok, "held" to tracker.held)
+            if (ok) walkSaved = true else walkFile.delete()
         }
         tm.listenPrivate = prefs.listenPrivate
         tm.beltMoving = { speed > 0 }
@@ -204,6 +226,7 @@ class Controller(private val app: Application) {
     private fun needsTick() = (tracker.active && !tracker.held) || running() || planRunner.active
 
     fun refresh() {
+        syncWalk()
         val r = running()
         val active = tracker.summary()?.withWeight(prefs.weightKg)
         // An active walk isn't saved yet, so add its steps on top. With Health Connect
@@ -236,6 +259,7 @@ class Controller(private val app: Application) {
             theme = prefs.theme,
             listenPrivate = tm.listenPrivate,
             fineRemote = prefs.fineRemote,
+            fineSupported = fineOk(),
             hasLastDevice = prefs.lastAddress != null,
             lastDeviceName = prefs.lastName,
             wanted = tm.wanted,
@@ -293,9 +317,10 @@ class Controller(private val app: Application) {
             if (now() - touchedAt > 2000) target = if (it > 0) it else target
         }
         val before = tracker.active
+        val wasHeld = tracker.held
         tracker.update(reading)
         if (!before && tracker.active) { lastSummary = null; sessionIsDemo = tm.demo }
-        if (heldSaved && !tracker.held) { dropHeld(); log.add("session.resume") }
+        if (wasHeld && !tracker.held) log.add("session.resume")
         refresh()
     }
 
@@ -306,7 +331,7 @@ class Controller(private val app: Application) {
             is Status.TargetSpeed -> {
                 val press = tm.remote.onTarget(ev.kmh)
                 if (press != null) endPlan("remote", tell = true)
-                val fix = press?.takeIf { prefs.fineRemote && canFix() }?.let { tm.remote.fineStep(it, prefs.unit, tm.range.value) }
+                val fix = press?.takeIf { prefs.fineRemote && fineOk() && canFix() }?.let { tm.remote.fineStep(it, prefs.unit, tm.range.value) }
                 if (fix != null) setTarget(fix, immediate = true)
                 else if (press != null || now() - touchedAt > 2000) target = ev.kmh
             }
@@ -314,6 +339,8 @@ class Controller(private val app: Application) {
         }
         refresh()
     }
+
+    private fun fineOk() = fineSupported(tm.deviceName ?: prefs.lastName, tm.demo)
 
     /** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
     private fun canFix() = speed > 0 && now() - startedAt >= 6000 && now() >= stoppingUntil &&
@@ -429,8 +456,6 @@ class Controller(private val app: Application) {
         if (running()) return toast("Stop the belt first")
         if (!tracker.hold()) return
         log.add("session.hold")
-        if (!sessionIsDemo) runCatching { heldFile.writeText(tracker.snapshot() ?: ""); heldSaved = true }
-            .onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
         refresh()
     }
 

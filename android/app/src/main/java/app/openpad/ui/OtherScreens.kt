@@ -198,6 +198,7 @@ class SettingsActions(
     val theme: (ThemeChoice) -> Unit,
     val stepGoal: (Int) -> Unit,
     val fineRemote: (Boolean) -> Unit,
+    val addStopTile: () -> Unit,
     val copyLog: () -> Unit,
     val saveLog: () -> Unit,
     val clearLog: () -> Unit,
@@ -268,11 +269,17 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
         Section("Remote steps")
         val big = if (ui.unit == SpeedUnit.MPH) "0.5 mph" else "0.8 km/h"
         val small = "0.1 ${ui.unit.speed}"
-        Choices(listOf(false to "Normal · $big", true to "Fine · $small"), ui.fineRemote, a.fineRemote)
-        Hint(if (ui.fineRemote)
+        if (!ui.fineSupported) Hint("Each press of the treadmill's remote changes speed by $big, as set in its firmware. " +
+            "Smaller steps aren't offered: this treadmill puts its own step back when OpenPad changes it.")
+        else Choices(listOf(false to "Normal · $big", true to "Fine · $small"), ui.fineRemote, a.fineRemote)
+        if (ui.fineSupported) Hint(if (ui.fineRemote)
             "Each press of the treadmill's remote changes speed by $small while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by $big, your treadmill doesn't report them and this can't work."
         else "Each press of the treadmill's remote changes speed by $big, as set in its firmware. Fine turns each press into $small while OpenPad is connected.",
             Modifier.padding(top = 6.dp))
+
+        Section("Lock screen STOP")
+        Hint("Add a Stop belt button to Quick Settings: swipe down from any app, or on the lock screen, and tap it. No unlock needed, unless your phone blocks Quick Settings while locked.")
+        PadButton("Add to Quick Settings", a.addStopTile, Modifier.fillMaxWidth().padding(top = 8.dp))
 
         Section("Troubleshooting log")
         Hint("Stored only on this phone. It holds connection events and raw treadmill bytes, never personal details. Nothing is sent anywhere unless you share it yourself.")

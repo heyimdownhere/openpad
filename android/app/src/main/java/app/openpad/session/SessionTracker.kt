@@ -122,7 +122,7 @@ class SessionTracker(
         return sum
     }
 
-    /** The current walk as one line of text, so a held walk survives the app being closed. */
+    /** The current walk as one line of text, so it survives the app being closed. */
     @Synchronized
     fun snapshot(): String? {
         val s = cur ?: return null
@@ -134,7 +134,11 @@ class SessionTracker(
         ).joinToString(",")
     }
 
-    /** Bring back a walk from [snapshot]. Returns false (and changes nothing) if the text is unreadable. */
+    /**
+     * Bring back a walk from [snapshot]. It comes back paused (the app was closed, so the belt's
+     * speed since is unknown): a held walk keeps waiting, any other saves itself `grace` after
+     * the belt last moved. Returns false (and changes nothing) if the text is unreadable.
+     */
     @Synchronized
     fun restore(text: String): Boolean {
         val f = text.trim().split(",")
@@ -142,7 +146,7 @@ class SessionTracker(
         return runCatching {
             Cur(f[0].toLong()).apply {
                 lastTick = f[1].toLong(); lastMoving = f[2].toLong(); movingMs = f[3].toLong()
-                maxSpeed = f[4].toDouble(); integratedM = f[5].toDouble(); lastSpeed = f[6].toDouble(); held = f[7].toBooleanStrict()
+                maxSpeed = f[4].toDouble(); integratedM = f[5].toDouble(); lastSpeed = 0.0; held = f[7].toBooleanStrict()
                 hasDistance = f[8].toBooleanStrict(); dist.total = f[9].toInt(); dist.last = f[10].toIntOrNull()
                 hasEnergy = f[11].toBooleanStrict(); energy.total = f[12].toInt(); energy.last = f[13].toIntOrNull()
                 hasSteps = f[14].toBooleanStrict(); steps.total = f[15].toInt(); steps.last = f[16].toIntOrNull()

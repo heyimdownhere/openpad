@@ -11,8 +11,11 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
+import androidx.core.app.NotificationCompat
 import app.openpad.MainActivity
 import app.openpad.OpenPadApp
 import app.openpad.R
@@ -185,6 +188,10 @@ class WalkService : Service() {
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (v.startedAt != null) b.setShowWhen(true).setWhen(v.startedAt).setUsesChronometer(true)
         else b.setShowWhen(false)
+        // Android 16+: ask for a Live Update (top of the lock screen, status bar chip) while the belt runs.
+        if (v.key.controls && Build.VERSION.SDK_INT >= 36) {
+            b.addExtras(Bundle().apply { putBoolean(NotificationCompat.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+        }
         if (v.key.controls) controls.forEach(b::addAction) else b.addAction(disconnectAction)
         return b.build()
     }

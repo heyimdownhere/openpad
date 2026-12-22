@@ -23,6 +23,13 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * Whether Fine remote steps can work on this treadmill. Not on the KingSmith C2S (tested
+ * 2026-12-13, firmware V74.02.26): it accepts OpenPad's corrected speed, then 1–3.5 s later
+ * puts its own big-step target back and keeps it. The demo simulates a C2S.
+ */
+fun fineSupported(name: String?, demo: Boolean = false) = !demo && name?.contains("C2S", ignoreCase = true) != true
+
 class RemoteWatch(private val log: AppLog, private val now: () -> Long = System::currentTimeMillis) {
     /** A target the treadmill reported that OpenPad didn't ask for. [from] is null if the old target was unknown. */
     data class Press(val from: Double?, val to: Double)
