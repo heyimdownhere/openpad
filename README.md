@@ -5,8 +5,9 @@ A private, tracker-free controller for the KingSmith WalkingPad C2S
 
 - Start, stop and set speed from your phone, with 3 customisable presets
 - Hands-free plans (warm-up / intervals / long walk) that change the speed for you
+- Walk to a goal: a distance or today's steps; the belt stops there, or OpenPad just tells you
 - Live speed, distance, time, calories and steps
-- Workout history stored only on your device, with CSV export
+- Workout history stored only on your device, with CSV export and a backup file you can restore (Android)
 - No account, no analytics, no servers
 
 ## Two apps, one protocol

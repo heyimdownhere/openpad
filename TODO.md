@@ -91,6 +91,16 @@ treadmill firmware; KS Fit has no setting for it either.
 - [x] Otherwise, an app-side hands-free mode: walk screen → **Plans** (both apps). Three built-in plans (warm-up/steady/cool-down 30 min, intervals 30 min, long walk 60 min) built from your three presets; STOP, − / +, the rail, a preset or a remote press ends the plan; the belt stops at the end. See docs/android.md, Hands-free plans
 - [ ] Walk a plan on the C2S: do the speed changes land on time, and does the end STOP feel right?
 
+## Walk goals and backup
+- [x] Walk to a goal (both apps): a distance, or today's step goal (Android only); stop the belt or just tell you. See docs/android.md, Walk to a goal
+- [x] Backup file with walks and settings, and restore that only adds (Android); CSV exports can be restored too. See docs/android.md, Backup and restore
+- [ ] On the C2S: a 0.5 mi goal with **Stop the belt**. Does it stop, and how far past the goal?
+- [ ] On the C2S: a goal, then a remote press, and a goal, then STOP. The goal must end and OpenPad must leave the belt alone
+- [ ] On the C2S: **Just tell me** with the screen off. Does the notification show and buzz, and does the belt keep going?
+- [ ] On the phone: update over the real app and check History is still complete (the database changed to version 2)
+- [ ] On the phone: back up, restore the same file (nothing new), then restore in OpenPad Debug (all walks)
+- [ ] On the phone, Health Connect on: after a restore, **Send all past walks** must not change the day's step total
+
 ## Health Connect (0.3.0)
 - [x] Settings: On (out + in) / Send only / Off
 - [x] Write each walk: session + steps + distance + calories, keyed by start time; back-fill past walks; delete with history
@@ -103,6 +113,6 @@ treadmill firmware; KS Fit has no setting for it either.
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
 - ~~Offline caching (service worker)~~ (done: `web/sw.js`, network first, cached copy when the server can't be reached)
-- ~~Interval programmes~~ (done as hands-free plans); step or distance goals for a single walk
+- ~~Interval programmes~~ (done as hands-free plans); ~~step or distance goals for a single walk~~ (done, see Walk goals and backup)
 - Charts
 - ~~Native Android wrapper for Health Connect sync and screen-off operation~~ (done as a full native app)
