@@ -18,9 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,12 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.openpad.R
+import app.openpad.RestoreUi
 import app.openpad.WalkUi
 import app.openpad.ble.Found
 import app.openpad.data.ThemeChoice
@@ -142,7 +146,7 @@ private fun bars(rssi: Int) = when {
 private val WHEN = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a")
 
 @Composable
-fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, onDelete: (Long) -> Unit, onExport: () -> Unit) {
+fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, onDelete: (Long) -> Unit, onExport: () -> Unit, onRestore: () -> Unit) {
     val pal = LocalPal.current
     var confirm by remember { mutableStateOf<Session?>(null) }
     val now = System.currentTimeMillis()
@@ -175,7 +179,10 @@ fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, 
                 }
             }
         }
-        if (sessions.isEmpty()) Hint("No walks yet.", Modifier.padding(bottom = 12.dp))
+        if (sessions.isEmpty()) {
+            Hint("No walks yet.", Modifier.padding(bottom = 12.dp))
+            PadButton("Restore a backup", onRestore, Modifier.fillMaxWidth())
+        }
         PadButton("Export CSV", onExport, Modifier.fillMaxWidth().padding(vertical = 12.dp), enabled = sessions.isNotEmpty())
     }
 
@@ -190,6 +197,48 @@ fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, 
     }
 }
 
+// ---------------- Restore ----------------
+
+/** What a picked backup holds, before anything is written. */
+@Composable
+fun RestoreDialog(r: RestoreUi, healthOn: Boolean, onRestore: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    val total = r.backup.walks.size
+    val hasSettings = r.backup.settings != null
+    // On a new phone you want your settings too; on this one they'd undo changes made since.
+    var settings by remember(r) { mutableStateOf(hasSettings && r.historyEmpty) }
+    val nf = remember { NumberFormat.getIntegerInstance() }
+    fun walks(n: Int) = if (n == 1) "1 walk" else "${nf.format(n)} walks"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (r.new > 0) "Add ${walks(r.new)}?" else "Nothing new to add") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(when {
+                    total == 0 -> "This file has no walks in it."
+                    r.new == 0 -> "The file has ${walks(total)}, and you already have ${if (total == 1) "it" else "all of them"}."
+                    r.historyEmpty -> "Your history here is empty."
+                    r.new == total && total == 1 -> "It isn't in your history yet."
+                    r.new == total -> "None of them are in your history yet."
+                    else -> "The file has ${walks(total)}. You already have ${nf.format(total - r.new)}; they stay as they are."
+                })
+                if (!hasSettings && r.new > 0) Text("From a CSV, start times are only right to the minute. These walks aren't sent to Health Connect.")
+                if (hasSettings && healthOn && r.new > 0) Text("Not sent to Health Connect by itself. Use Send all past walks in Settings if you want that.")
+                if (hasSettings) Row(
+                    Modifier.fillMaxWidth().toggleable(settings, role = Role.Checkbox) { settings = it }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(settings, onCheckedChange = null)
+                    Text("Also use its settings (units, theme, presets, step goal, walk screen)", modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        },
+        confirmButton = {
+            if (r.new > 0 || hasSettings) TextButton(onClick = { onRestore(settings) }, enabled = r.new > 0 || settings) { Text("Restore", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (r.new > 0 || hasSettings) "Cancel" else "OK") } },
+    )
+}
+
 // ---------------- Settings ----------------
 
 class SettingsActions(
@@ -197,6 +246,8 @@ class SettingsActions(
     val unit: (SpeedUnit) -> Unit,
     val theme: (ThemeChoice) -> Unit,
     val stepGoal: (Int) -> Unit,
+    val backup: () -> Unit,
+    val restore: () -> Unit,
     val fineRemote: (Boolean) -> Unit,
     val addStopTile: () -> Unit,
     val copyLog: () -> Unit,
@@ -254,6 +305,14 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
             }
         }
 
+        Section("Backup")
+        Hint("Save your walks and settings to a file, and put them back on this phone or another. Restoring only adds: walks you already have are kept and never doubled.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            PadButton("Back up…", a.backup, Modifier.weight(1f))
+            PadButton("Restore…", a.restore, Modifier.weight(1f))
+        }
+        Hint("The file stays where you save it. Restore also takes a CSV from History.", Modifier.padding(top = 6.dp))
+
         Section("Treadmill")
         Hint(when {
             ui.demo -> "Demo mode: a simulated C2S. Walks aren't saved."
@@ -269,8 +328,10 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
         Section("Remote steps")
         val big = if (ui.unit == SpeedUnit.MPH) "0.5 mph" else "0.8 km/h"
         val small = "0.1 ${ui.unit.speed}"
-        Choices(listOf(false to "Normal · $big", true to "Fine · $small"), ui.fineRemote, a.fineRemote)
-        Hint(if (ui.fineRemote)
+        if (!ui.fineSupported) Hint("Each press of the treadmill's remote changes speed by $big, as set in its firmware. " +
+            "Smaller steps aren't offered: this treadmill puts its own step back when OpenPad changes it.")
+        else Choices(listOf(false to "Normal · $big", true to "Fine · $small"), ui.fineRemote, a.fineRemote)
+        if (ui.fineSupported) Hint(if (ui.fineRemote)
             "Each press of the treadmill's remote changes speed by $small while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by $big, your treadmill doesn't report them and this can't work."
         else "Each press of the treadmill's remote changes speed by $big, as set in its firmware. Fine turns each press into $small while OpenPad is connected.",
             Modifier.padding(top = 6.dp))

@@ -48,6 +48,29 @@ class SessionTest {
         assertFalse(SessionTracker(clock).restore("junk"))
     }
 
+    @Test fun `walk closed mid-walk comes back paused and saves after the grace`() {
+        val ended = mutableListOf<Session>()
+        val a = SessionTracker(clock, 60_000)
+        for (i in 0..40) { t = i * 1000L; a.update(Reading(speed = 3.6, distance = i)) }
+        val snap = a.snapshot()!! // the app dies here with the belt moving
+        val b = SessionTracker(clock, 60_000) { ended += it }
+        t = 50_000; assertTrue(b.restore(snap))
+        assertFalse(b.held); assertEquals(50_000L, b.msUntilSave())
+        assertEquals("the dead time isn't counted", a.summary(), b.summary())
+        t = 99_000; assertNull(b.tick())
+        t = 100_000; assertEquals(40, b.tick()!!.seconds); assertEquals(1, ended.size)
+    }
+
+    @Test fun `walk closed mid-walk carries on if the belt is still moving`() {
+        val a = SessionTracker(clock, 60_000)
+        for (i in 0..40) { t = i * 1000L; a.update(Reading(speed = 3.6, distance = i)) }
+        val b = SessionTracker(clock, 60_000)
+        t = 45_000; assertTrue(b.restore(a.snapshot()!!))
+        t = 46_000; b.update(Reading(speed = 3.6, distance = 46))
+        t = 47_000; val s = b.update(Reading(speed = 3.6, distance = 47))!!
+        assertEquals(41, s.seconds); assertEquals(47, s.distance)
+    }
+
     @Test fun `session starts on movement and ends after the grace period`() {
         val ended = mutableListOf<Session>()
         val s = SessionTracker(clock, 60_000) { ended += it }

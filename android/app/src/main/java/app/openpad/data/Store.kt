@@ -10,26 +10,51 @@ import app.openpad.ftms.SpeedUnit
 import app.openpad.health.HealthSync
 import app.openpad.ftms.fromSpeed
 import app.openpad.ftms.round2
+import app.openpad.session.DEFAULT_GOAL_M
+import app.openpad.session.Goal
+import app.openpad.session.GoalKind
 import app.openpad.session.Session
 
-class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", null, 1) {
+/** Version 2 (walks from a CSV) added the approx column. */
+class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE sessions (
                 start INTEGER PRIMARY KEY, seconds INTEGER NOT NULL, distance INTEGER NOT NULL,
-                energy INTEGER, steps INTEGER, avg_speed REAL NOT NULL, max_speed REAL NOT NULL)"""
+                energy INTEGER, steps INTEGER, avg_speed REAL NOT NULL, max_speed REAL NOT NULL,
+                approx INTEGER NOT NULL DEFAULT 0)"""
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) db.execSQL("ALTER TABLE sessions ADD COLUMN approx INTEGER NOT NULL DEFAULT 0")
+    }
+
+    private fun values(s: Session) = ContentValues().apply {
+        put("start", s.start); put("seconds", s.seconds); put("distance", s.distance)
+        put("energy", s.energy); put("steps", s.steps)
+        put("avg_speed", s.avgSpeed); put("max_speed", s.maxSpeed); put("approx", if (s.approx) 1 else 0)
+    }
 
     fun add(s: Session) {
-        val v = ContentValues().apply {
-            put("start", s.start); put("seconds", s.seconds); put("distance", s.distance)
-            put("energy", s.energy); put("steps", s.steps)
-            put("avg_speed", s.avgSpeed); put("max_speed", s.maxSpeed)
+        writableDatabase.insertWithOnConflict("sessions", null, values(s), SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /**
+     * Add the walks that aren't here yet, all or none. Walks already here are never changed
+     * or removed. Returns how many were added.
+     */
+    fun merge(incoming: List<Session>): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val new = newWalks(all(), incoming)
+            for (s in new) db.insertOrThrow("sessions", null, values(s))
+            db.setTransactionSuccessful()
+            return new.size
+        } finally {
+            db.endTransaction()
         }
-        writableDatabase.insertWithOnConflict("sessions", null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun remove(start: Long) {
@@ -37,7 +62,7 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", n
     }
 
     fun all(): List<Session> = readableDatabase.rawQuery(
-        "SELECT start, seconds, distance, energy, steps, avg_speed, max_speed FROM sessions ORDER BY start DESC", null
+        "SELECT start, seconds, distance, energy, steps, avg_speed, max_speed, approx FROM sessions ORDER BY start DESC", null
     ).use { c ->
         buildList {
             while (c.moveToNext()) add(
@@ -45,7 +70,7 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", n
                     start = c.getLong(0), seconds = c.getInt(1), distance = c.getInt(2),
                     energy = if (c.isNull(3)) null else c.getInt(3),
                     steps = if (c.isNull(4)) null else c.getInt(4),
-                    avgSpeed = c.getDouble(5), maxSpeed = c.getDouble(6),
+                    avgSpeed = c.getDouble(5), maxSpeed = c.getDouble(6), approx = c.getInt(7) != 0,
                 )
             )
         }
@@ -53,6 +78,10 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, "openpad.db", n
 }
 
 const val DEFAULT_STEP_GOAL = 8000
+val STEP_GOALS = 1000..50000
+
+/** Three speeds (km/h) a treadmill can walk at. */
+fun validPresets(l: List<Double>) = l.size == 3 && l.all { it > 0 && it < 20 }
 
 enum class ThemeChoice { AUTO, OLED, NAVY }
 
@@ -86,12 +115,12 @@ class Prefs(context: Context) {
 
     var presets: List<Double>
         get() = p.getString("presets.kmh", null)?.split(',')?.mapNotNull { it.toDoubleOrNull() }
-            ?.takeIf { l -> l.size == 3 && l.all { it > 0 && it < 20 } } ?: DEFAULT_PRESETS
+            ?.takeIf(::validPresets) ?: DEFAULT_PRESETS
         set(v) = p.edit().putString("presets.kmh", v.joinToString(",")).apply()
 
     /** Daily step goal shown on the walk screen. */
     var stepGoal: Int
-        get() = p.getInt("stepGoal", DEFAULT_STEP_GOAL).takeIf { it in 1000..50000 } ?: DEFAULT_STEP_GOAL
+        get() = p.getInt("stepGoal", DEFAULT_STEP_GOAL).takeIf { it in STEP_GOALS } ?: DEFAULT_STEP_GOAL
         set(v) = p.edit().putInt("stepGoal", v).apply()
 
     /** Walk screen: which stats show, in order. */
@@ -103,6 +132,24 @@ class Prefs(context: Context) {
     var goalBar: Boolean
         get() = p.getBoolean("walk.goalBar", true)
         set(v) = p.edit().putBoolean("walk.goalBar", v).apply()
+
+    /** The last goal picked for a walk, offered again next time. */
+    var goal: Goal
+        get() = Goal(
+            if (p.getString("goal.kind", null) == GoalKind.STEPS.name) GoalKind.STEPS else GoalKind.DISTANCE,
+            p.getInt("goal.meters", DEFAULT_GOAL_M).takeIf { it in 1..100_000 } ?: DEFAULT_GOAL_M,
+            p.getBoolean("goal.stop", true),
+        )
+        set(v) = p.edit().putString("goal.kind", v.kind.name).putBoolean("goal.stop", v.stop)
+            .apply { if (v.kind == GoalKind.DISTANCE) putInt("goal.meters", v.amount) }.apply()
+
+    /** The settings a backup carries. Not the treadmill, your weight, or Health Connect (it needs its permissions first). */
+    fun forBackup() = BackupSettings(unit, theme, presets, stepGoal, tiles, goalBar)
+
+    fun restore(s: BackupSettings) {
+        s.unit?.let { unit = it }; s.theme?.let { theme = it }; s.presets?.let { presets = it }
+        s.stepGoal?.let { stepGoal = it }; s.tiles?.let { tiles = it }; s.goalBar?.let { goalBar = it }
+    }
 
     /** Health Connect: On (in + out), send only, or off. */
     var healthSync: HealthSync

@@ -25,6 +25,13 @@ const MAX_SENT = 8;
 export const MAX_FIXES = 8;
 export const FIX_WINDOW_MS = 10000;
 
+/**
+ * Whether Fine remote steps can work on this treadmill. Not on the KingSmith C2S (tested
+ * 2026-12-13, firmware V74.02.26): it accepts OpenPad's corrected speed, then 1–3.5 s later
+ * puts its own big-step target back and keeps it. Mirrors fineSupported in RemoteWatch.kt.
+ */
+export const fineSupported = (name) => !/C2S/i.test(name ?? '');
+
 export class RemoteWatch {
   constructor(log, now = () => Date.now()) {
     this.log = log;

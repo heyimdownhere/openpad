@@ -63,9 +63,12 @@ stopped).
 The physical remote changes speed by 0.5 mph per press. That step is set in the
 treadmill firmware; KS Fit has no setting for it either.
 
-- [ ] Confirm what a remote press looks like over Bluetooth: a Fitness Machine Status (`0x2ADA`) "target speed changed" event, a Treadmill Data speed jump, or a `0x73` supplement event. Both apps now log `remote.press src=status` (a target event OpenPad didn't send) or `src=data` (the belt left OpenPad's target on its own): press the remote a few times mid-walk, then copy the log
+- [x] Confirm what a remote press looks like over Bluetooth: a Fitness Machine Status (`0x2ADA`) "target speed changed" event, a Treadmill Data speed jump, or a `0x73` supplement event. Both apps now log `remote.press src=status` (a target event OpenPad didn't send) or `src=data` (the belt left OpenPad's target on its own): press the remote a few times mid-walk, then copy the log
+  - **Answer (2026-12-13, C2S firmware V74.02.26):** a Fitness Machine Status target-speed event (`05 xx xx`) arrives at once for every press, so presses log as `src=status`. Each press is 0.8 km/h on the firmware's grid (2.4 → 3.2 → 4.0)
 - [x] Optional "fine remote steps" setting: when the speed jumps by 0.5 mph without OpenPad asking, set it to the previous speed ± 0.1 instead (only works while connected; the belt starts toward the big step before the correction lands). Settings → Remote steps → Normal / Fine, both apps, off by default. Acts only on `src=status` presses, only while walking (not starting, stopping or just after STOP), and pauses itself after 8 fixes in 10 s until the belt stops
-- [ ] Try Fine on the C2S: does each press now move 0.1 mph? (If the log shows only `src=data` presses, the C2S doesn't report presses and Fine can't work)
+- [x] Try Fine on the C2S: does each press now move 0.1 mph? (If the log shows only `src=data` presses, the C2S doesn't report presses and Fine can't work)
+  - **Answer (2026-12-13): no.** The correction is accepted (`80 02 01 … ok`), but 1–3.5 s later the C2S sends its own target again (the big-step value) and the belt settles there. It keeps its own target and steps from it, not from what OpenPad set. OpenPad also mistakes that second event for an echo of its own command, because it lies between the old and the new speed, so it doesn't retry (that's fine: it shouldn't fight the treadmill)
+- [x] Fine is hidden on the C2S (and in the demo) in both apps: Settings → Remote steps only explains the 0.5 mph step. Other treadmills still get the choice (`fineSupported` in `RemoteWatch.kt` ⇄ `web/js/remote.js`)
 - [x] Tell app commands apart from remote presses (compare with the last target OpenPad sent) so the correction never fights the app's own changes (`RemoteWatch.kt` ⇄ `web/js/remote.js`: echoes of recent commands and values on the way to them are OpenPad's own)
 - [x] Log remote presses (masked, no personal data) to see how often the correction fires: `remote.press src= from= to=` (km/h) per press, `remote.walk presses=` per saved walk
 
@@ -85,7 +88,18 @@ treadmill firmware; KS Fit has no setting for it either.
 - [ ] Find out where the user sees "Auto" in KS Fit for this pad (screenshot); KS Fit's code shows the switch only when autoSupport = 1
 - [ ] If the remote has a mode key: switch to auto with it, then **Check auto mode** again. Does the value change?
 - [ ] If autoSupport turns out to be 1 (e.g. after KS Fit's later queries: systemInfo, propertyList): add an Auto / Manual switch (a property *set*, belt stopped)
-- [ ] Otherwise, consider an app-side hands-free mode (speed plans run by OpenPad)
+- [x] Otherwise, an app-side hands-free mode: walk screen → **Plans** (both apps). Three built-in plans (warm-up/steady/cool-down 30 min, intervals 30 min, long walk 60 min) built from your three presets; STOP, − / +, the rail, a preset or a remote press ends the plan; the belt stops at the end. See docs/android.md, Hands-free plans
+- [ ] Walk a plan on the C2S: do the speed changes land on time, and does the end STOP feel right?
+
+## Walk goals and backup
+- [x] Walk to a goal (both apps): a distance, or today's step goal (Android only); stop the belt or just tell you. See docs/android.md, Walk to a goal
+- [x] Backup file with walks and settings, and restore that only adds (Android); CSV exports can be restored too. See docs/android.md, Backup and restore
+- [ ] On the C2S: a 0.5 mi goal with **Stop the belt**. Does it stop, and how far past the goal?
+- [ ] On the C2S: a goal, then a remote press, and a goal, then STOP. The goal must end and OpenPad must leave the belt alone
+- [ ] On the C2S: **Just tell me** with the screen off. Does the notification show and buzz, and does the belt keep going?
+- [ ] On the phone: update over the real app and check History is still complete (the database changed to version 2)
+- [ ] On the phone: back up, restore the same file (nothing new), then restore in OpenPad Debug (all walks)
+- [ ] On the phone, Health Connect on: after a restore, **Send all past walks** must not change the day's step total
 
 ## Health Connect (0.3.0)
 - [x] Settings: On (out + in) / Send only / Off
@@ -98,7 +112,7 @@ treadmill firmware; KS Fit has no setting for it either.
 
 ## Not in the MVP (later)
 - Hosting over HTTPS for everyday use (GitHub Pages / Cloudflare Pages / Tailscale)
-- Offline caching (service worker)
-- Interval programmes and step or distance goals
+- ~~Offline caching (service worker)~~ (done: `web/sw.js`, network first, cached copy when the server can't be reached)
+- ~~Interval programmes~~ (done as hands-free plans); ~~step or distance goals for a single walk~~ (done, see Walk goals and backup)
 - Charts
 - ~~Native Android wrapper for Health Connect sync and screen-off operation~~ (done as a full native app)

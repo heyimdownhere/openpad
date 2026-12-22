@@ -18,6 +18,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -57,10 +58,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.openpad.data.BackupException
+import app.openpad.data.MAX_BACKUP_BYTES
 import app.openpad.ui.ConnectScreen
 import app.openpad.ui.HistoryScreen
 import app.openpad.ui.OpenPadTheme
 import app.openpad.ui.PadButton
+import app.openpad.ui.RestoreDialog
 import app.openpad.ui.SettingsActions
 import app.openpad.ui.SettingsScreen
 import app.openpad.ui.WalkActions
@@ -184,6 +188,13 @@ class MainActivity : ComponentActivity() {
         controller.log.flush()
     }
 
+    /** A picked file as text. Stops at [MAX_BACKUP_BYTES], so a video picked by mistake can't fill the memory. */
+    private fun readText(uri: Uri): String {
+        val bytes = contentResolver.openInputStream(uri)!!.use { it.readNBytes(MAX_BACKUP_BYTES + 1) }
+        if (bytes.size > MAX_BACKUP_BYTES) throw BackupException("That file is too big to be an OpenPad backup.")
+        return String(bytes)
+    }
+
     private enum class Page { HISTORY, SETTINGS }
 
     @Composable
@@ -223,6 +234,23 @@ class MainActivity : ComponentActivity() {
                 .onSuccess { c.toast("Log saved") }.onFailure { c.toast("Couldn't save") }
         }
 
+        val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            uri ?: return@rememberLauncherForActivityResult
+            c.scope.launch {
+                runCatching {
+                    val bytes = c.backup().toByteArray()
+                    // "wt": picking an older, longer backup must not leave its end behind.
+                    withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) } }
+                }.onSuccess { c.toast("Backup saved") }.onFailure { c.toast("Backup failed: nothing usable was saved") }
+            }
+        }
+        val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri ?: return@rememberLauncherForActivityResult
+            c.scope.launch { c.previewRestore { readText(uri) } }
+        }
+        // Any file type: phones disagree on what a .csv is, and OpenPad checks the file itself.
+        val restore = { pickBackup.launch(arrayOf("*/*")) }
+
         // Made once: a new holder on every recomposition (each BLE packet) would redraw the walk screen.
         val walkActions = remember {
             WalkActions(
@@ -237,6 +265,9 @@ class MainActivity : ComponentActivity() {
                 setLayout = c::setWalkLayout,
                 saveNow = c::saveNow,
                 hold = c::holdWalk,
+                startPlan = c::startPlan,
+                startGoal = c::startGoal,
+                endPlan = { c.endPlan("button") },
                 cancel = c::disconnect,
             )
         }
@@ -248,7 +279,7 @@ class MainActivity : ComponentActivity() {
                         val sessions by c.history.collectAsStateWithLifecycle()
                         LaunchedEffect(Unit) { c.loadHistory() }
                         HistoryScreen(sessions, ui.unit, onBack = { page = null }, onDelete = c::deleteSession,
-                            onExport = { saveCsv.launch("openpad-${LocalDate.now()}.csv") })
+                            onExport = { saveCsv.launch("openpad-${LocalDate.now()}.csv") }, onRestore = restore)
                     }
                     Page.SETTINGS -> {
                         // The latest lines only, rebuilt (off the main thread) when the log has changed.
@@ -269,6 +300,8 @@ class MainActivity : ComponentActivity() {
                                 unit = c::setUnit,
                                 theme = c::setTheme,
                                 stepGoal = c::setStepGoal,
+                                backup = { saveBackup.launch("openpad-backup-${LocalDate.now()}.txt") },
+                                restore = restore,
                                 fineRemote = c::setFineRemote,
                                 addStopTile = ::addStopTile,
                                 copyLog = {
@@ -314,6 +347,8 @@ class MainActivity : ComponentActivity() {
                             .clip(RoundedCornerShape(50)).background(pal.text).padding(horizontal = 16.dp, vertical = 10.dp))
                 }
             }
+            val found by c.restore.collectAsStateWithLifecycle()
+            found?.let { RestoreDialog(it, ui.healthSync != HealthSync.OFF, c::confirmRestore, c::cancelRestore) }
             ui.alarm?.let { a -> AlarmOverlay(a, c::dismissAlarm) }
         }
     }

@@ -1,6 +1,7 @@
 package app.openpad
 
 import app.openpad.ble.RemoteWatch
+import app.openpad.ble.fineSupported
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
 import app.openpad.log.AppLog
@@ -152,5 +153,12 @@ class RemoteWatchTest {
         assertTrue(events().last().startsWith("remote.fine.paused"))
         w.reset()
         assertNotNull(w.fineStep(RemoteWatch.Press(2.0, 2.8), SpeedUnit.KMH, c2s))
+    }
+
+    @Test fun `fine steps are hidden on the C2S and in the demo`() {
+        assertFalse(fineSupported("KS-AP-C2S"))
+        assertFalse(fineSupported("Demo treadmill", demo = true))
+        assertTrue(fineSupported("KS-AP-R1"))
+        assertTrue(fineSupported(null))
     }
 }

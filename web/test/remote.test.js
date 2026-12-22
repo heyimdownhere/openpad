@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RemoteWatch, MAX_FIXES } from '../js/remote.js';
+import { RemoteWatch, MAX_FIXES, fineSupported } from '../js/remote.js';
 
 // Remote presses vs OpenPad's own speed changes (speeds in km/h; 0.5 mph ≈ 0.8 km/h).
 // Same cases as android RemoteWatchTest.kt.
@@ -162,4 +162,10 @@ test('fine step: pauses after too many fixes, until the belt stops', () => {
   assert.ok(events.at(-1).startsWith('remote.fine.paused'));
   w.reset();
   assert.notEqual(w.fineStep({ from: 2.0, to: 2.8 }, 'kmh', c2s), null);
+});
+
+test('fine steps are hidden on the C2S', () => {
+  assert.equal(fineSupported('KS-AP-C2S'), false);
+  assert.equal(fineSupported('KS-AP-R1'), true);
+  assert.equal(fineSupported(undefined), true);
 });

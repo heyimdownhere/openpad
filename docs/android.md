@@ -60,8 +60,11 @@ android/app/src/main/java/app/openpad/
 ├── ble/GattQueue.kt      One GATT operation at a time (Android requirement)
 ├── ble/Treadmill.kt      Connect, discover, subscribe, auto-reconnect with backoff
 ├── ble/Scanner.kt        Finds FTMS / "KS-" devices
-├── session/              SessionTracker (port of session.js), totals, CSV
+├── session/              SessionTracker (port of session.js), totals, CSV,
+│                         Plan.kt: hands-free plans (port of plan.js),
+│                         Goal.kt: a goal for one walk (port of goal.js)
 ├── data/Store.kt         SQLite history + preferences
+├── data/Backup.kt        Backup file: write, check, merge (pure)
 ├── log/AppLog.kt         Scrubbed ring-buffer log (port of log.js)
 ├── service/WalkService   Foreground service + notification controls + alerts
 ├── service/StopTile      Quick Settings STOP tile
@@ -155,7 +158,86 @@ for real. Demo walks are never saved to History. Tap **Exit** in the header to l
 - Health Connect export (opt-in; stays on the phone, but shares with other apps).
 - Home-screen widget for STOP.
 - Volume keys as − / + while the app is open.
-- Interval programmes and step goals.
+
+## Hands-free plans
+
+The C2S has no auto mode of its own (modeStatus `0x0000`), so OpenPad runs a
+few built-in speed plans itself. Walk screen → **Plans** (header, shown while
+connected) → pick one:
+
+| Plan | Parts |
+|---|---|
+| Warm-up, steady, cool-down (30 min) | 5 min easy · 20 min steady · 5 min easy |
+| Intervals (30 min) | 5 min easy · 5 × (3 min steady, 1 min brisk) · 5 min easy |
+| Long walk (60 min) | 5 min easy · 50 min steady · 5 min easy |
+
+Easy / steady / brisk are your three presets, so plans follow your own speeds
+(edit a preset and the plan uses the new speed from its next part). Picking a
+plan starts the belt if it's stopped. A card above the presets shows the part,
+its speed and time left, what comes next, and **End**. Each new part buzzes
+and shows a toast. At the end the belt stops (normal STOP) and the walk saves
+as usual.
+
+Control always goes back to you: **STOP** (screen or notification), − / +,
+the rail, a preset or a remote press ends the plan at once; the belt keeps
+its current speed except for STOP. Losing the link, or the belt stopping any
+other way, ends it too. Plans are not remembered across app restarts. Logic:
+`session/Plan.kt` ⇄ `web/js/plan.js`, tested in `PlanTest.kt` and
+`web/test/plan.test.js`. Log lines: `plan.start id=`, `plan.end id= why=`,
+`plan.done`.
+
+## Walk to a goal
+
+Walk screen → **Plans** → **Distance or steps**. Pick a distance (half miles or
+half km) or today's step goal, what happens there (**Stop the belt** or **Just
+tell me**), then **Start belt**. The last choice is remembered, so the usual
+goal is three taps.
+
+- **Distance** counts the whole walk, including what you walked before setting it.
+- **Today's steps** uses the same total as the goal bar: with Health Connect on,
+  steps from your phone and watch count too. If the total drops (midnight), the
+  steps still missing when you set the goal decide, so the walk always ends.
+- If the belt is stopped, it starts at the preset you pick. If it's moving, it
+  keeps its speed: a goal never changes a speed.
+- At the goal: buzz, message and a notification. **Stop the belt** uses the normal
+  STOP; the belt takes about 10 s to slow down, so you end slightly past it.
+- The things that end a plan end a goal too: **STOP**, − / +, the rail, a preset,
+  a remote press, a lost link, the belt stopping. After that OpenPad leaves the
+  belt alone. If the link drops, a notification says the belt won't stop at your
+  goal. Set it again to carry on: the distance so far still counts.
+- One at a time: a plan replaces a goal and the other way round. Goals aren't
+  remembered across app restarts.
+
+Logic: `session/Goal.kt` ⇄ `web/js/goal.js`, tested in `GoalTest.kt` and
+`web/test/goal.test.js`. The web app has no daily step goal, so it only offers
+distance. Log lines: `goal.start kind= stop=`, `goal.end kind= why=`,
+`goal.reached`, `goal.nosteps`.
+
+## Backup and restore
+
+Settings → **Backup**. **Back up…** saves one text file where you choose;
+**Restore…** (also on an empty History screen) reads it back, on this phone or
+another. No permission is needed: Android's file picker hands over that one file.
+
+- **In the file:** every saved walk, units, theme, presets, step goal and walk
+  screen layout. **Not in it:** the treadmill's Bluetooth address and name, your
+  weight, the Health Connect choice, the log, and a walk still in progress.
+- The whole file is checked before anything is written. A damaged, cut-short or
+  newer file is refused, and the message says why.
+- Before writing, OpenPad says how many walks are new. New ones are added in one
+  database transaction (all or none). Walks already in History are never changed,
+  doubled or removed. Settings are only replaced if you tick the box (ticked for
+  you when History is empty, as on a new phone).
+- **CSV exports** can be restored too. A CSV has every number, but start times only
+  to the minute and no time zone. Its walks are matched by time, distance, steps and
+  start (allowing for another time zone), and marked `approx`.
+- **Health Connect:** a restore sends nothing by itself. Walks from a backup keep
+  their exact start, which is their Health Connect key (`openpad-<start>-<kind>`), so
+  **Send all past walks** (or turning sync on) updates them instead of adding copies.
+  Walks from a CSV are never sent: without the exact start they'd count twice.
+
+Format and code: `data/Backup.kt`; the merge is `SessionStore.merge`. The
+database is now version 2 (the `approx` column), so an older OpenPad can't open it.
 
 ## Remote steps
 
@@ -163,8 +245,9 @@ The physical remote changes speed by 0.5 mph per press (set in the treadmill's
 firmware). Settings → **Remote steps → Fine** makes each press a 0.1 mph step
 instead, while OpenPad is connected: when the treadmill reports a target it
 didn't get from OpenPad, OpenPad sends the previous target ± 0.1. It only works
-if the treadmill reports remote presses (FTMS status `0x05`); the log shows
-`remote.press src=status` when it does. Details: [how-it-works.md](how-it-works.md#43-events-fitness-machine-status-0x2ada).
+if the treadmill reports remote presses (FTMS status `0x05`) and lets OpenPad's
+speed stand; the log shows `remote.press src=status` when it reports them. The
+C2S reports them but puts its own step back, so on the C2S the choice is hidden. Details: [how-it-works.md](how-it-works.md#43-events-fitness-machine-status-0x2ada).
 
 ## Debug build for local testing
 

@@ -190,8 +190,9 @@ didn't send recently, and that isn't on the way to one it sent, is a press:
 logged as `remote.press src=status from=… to=…` (km/h). If the treadmill sends
 no such event, the belt moving away from OpenPad's target while OpenPad sent
 nothing is logged as `remote.press src=data dir=up|down` (log only, never acted
-on). Each saved walk adds `remote.walk presses=n`. Whether the C2S sends `0x05`
-for remote presses is still to be checked on the treadmill.
+on). Each saved walk adds `remote.walk presses=n`. The C2S (firmware V74.02.26)
+sends `0x05` at once for every press, so its presses log as `src=status`; each
+is 0.8 km/h on the firmware's own grid (2.4 → 3.2 → 4.0).
 
 **Fine remote steps** (Settings → Remote steps → Fine, off by default): when a
 `src=status` press arrives while walking, OpenPad sends the previous target
@@ -199,7 +200,10 @@ for remote presses is still to be checked on the treadmill.
 starts toward the remote's 0.5 mph step before the correction lands. It never
 acts on `src=data`, while starting or stopping, or within 5 s of STOP, and it
 pauses itself (`remote.fine.paused`) after 8 fixes in 10 s until the belt
-stops.
+stops. **Not offered on the C2S** (nor in the demo): tested 2026-12-13, it
+accepts the corrected speed, then 1–3.5 s later sends its own big-step target
+again and the belt settles there. The firmware keeps its own target and steps
+from it, whatever OpenPad set (`fineSupported` decides by the treadmill's name).
 
 ---
 
@@ -236,6 +240,7 @@ openpad/
 │   ├── js/ftms.js      Bluetooth layer: connect, subscribe, encode commands
 │   ├── js/parse.js     Pure functions: decode Treadmill Data / status / responses
 │   ├── js/store.js     IndexedDB session history + CSV export
+│   ├── sw.js           Offline copy: network first, cached files when offline
 │   └── test/           Node unit tests using captured byte samples
 └── docs/
 ```
@@ -308,7 +313,7 @@ log*, open it in Wireshark, and replicate only the minimal commands needed.
 
 1. **v0.1:** Connect, live stats, start/stop, speed control. Verify on the C2S.
 2. **v0.2:** Session history (IndexedDB), daily totals, CSV export.
-3. **v0.3:** Installable PWA (manifest, icon, offline cache), hosted over HTTPS.
+3. **v0.3:** Installable PWA (manifest, icon, offline cache: done, `web/sw.js`), hosted over HTTPS (not yet).
 4. **v0.2 native:** Android app with screen-off operation, lock-screen
    controls and on-device history ([android.md](android.md)).
 5. **Later, optional:** Health Connect export, simple programmes (intervals,
