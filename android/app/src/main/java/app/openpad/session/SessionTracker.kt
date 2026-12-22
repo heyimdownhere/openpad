@@ -24,6 +24,8 @@ data class Session(
     val steps: Int?,
     val avgSpeed: Double,
     val maxSpeed: Double,
+    /** Came from a CSV export: [start] is only right to the minute. */
+    val approx: Boolean = false,
 )
 
 private class Counter {

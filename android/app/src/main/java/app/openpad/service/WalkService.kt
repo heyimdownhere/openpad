@@ -39,8 +39,10 @@ class WalkService : Service() {
         const val ACTION_DISCONNECT = "app.openpad.DISCONNECT"
         private const val CH_WALK = "walk"
         private const val CH_ALERT = "alert"
+        private const val CH_GOAL = "goal"
         private const val ID_WALK = 1
         private const val ID_ALERT = 2
+        private const val ID_GOAL = 3
     }
 
     private val controller get() = (application as OpenPadApp).controller
@@ -60,6 +62,11 @@ class WalkService : Service() {
         })
         nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Safety alerts", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Connection lost or STOP refused while the belt may be moving"
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_GOAL, "Walk goals", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "You reached the goal you set for a walk"
             enableVibration(true)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         })
@@ -94,6 +101,19 @@ class WalkService : Service() {
                     if (last != null && v.key == last.key && (v.text == last.text || since < 10_000)) return@collectLatest
                     if (last != null && v.key != last.key && since < 300) delay(300 - since) // a newer state cancels this
                     post(v)
+                }
+            }
+            launch {
+                controller.notices.collect { (title, text) ->
+                    nm.notify(ID_GOAL, Notification.Builder(this@WalkService, CH_GOAL)
+                        .setSmallIcon(R.drawable.ic_stat)
+                        .setContentTitle(title)
+                        .setContentText(text)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .setContentIntent(openApp)
+                        .setAutoCancel(true)
+                        .setTimeoutAfter(30 * 60_000L)
+                        .build())
                 }
             }
             launch {

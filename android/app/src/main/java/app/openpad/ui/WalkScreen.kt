@@ -60,9 +60,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.openpad.GoalUi
 import app.openpad.PlanUi
 import app.openpad.WalkUi
+import app.openpad.session.Goal
+import app.openpad.session.GoalKind
 import app.openpad.session.PART_NAMES
+import app.openpad.session.goalDistance
 import app.openpad.session.PLANS
 import app.openpad.session.Plan
 import app.openpad.ble.Conn
@@ -95,6 +99,7 @@ class WalkActions(
     val saveNow: () -> Unit,
     val hold: () -> Unit,
     val startPlan: (Plan) -> Unit,
+    val startGoal: (Goal, Int) -> Unit,
     val endPlan: () -> Unit,
 )
 
@@ -104,6 +109,7 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
     var editing by remember { mutableStateOf<Int?>(null) }
     var customizing by remember { mutableStateOf(false) }
     var choosingPlan by remember { mutableStateOf(false) }
+    var choosingGoal by remember { mutableStateOf(false) }
     val canAdjust = ui.connected && ui.running
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -129,8 +135,8 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
                 androidx.compose.material3.TextButton(onClick = a.cancel) { Text("Cancel", color = pal.accent) }
             }
             Spacer(Modifier.weight(1f))
-            if (ui.connected && ui.plan == null) PadButton("Plans", { choosingPlan = true }, height = 40.dp, fontSize = 15.sp, radius = 12.dp,
-                label = "Hands-free plans: OpenPad changes the speed for you")
+            if (ui.connected && ui.plan == null && ui.goal == null) PadButton("Plans", { choosingPlan = true }, height = 40.dp, fontSize = 15.sp, radius = 12.dp,
+                label = "Plans and goals for this walk")
             IconText("✎", "Customize screen", { customizing = true })
             IconText("☰", "History", a.history)
             IconText("⚙", "Settings", a.settings)
@@ -151,6 +157,7 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
         // Belt stopped mid-walk: count down to the automatic save, offer Pause and Finish.
         if (ui.sessionActive && !ui.running) PausedCard(ui.saveInMs, ui.held, a.hold, a.saveNow)
         ui.plan?.let { PlanCard(it, ui.unit, a.endPlan) }
+        ui.goal?.let { GoalCard(it, ui.unit, a.endPlan) }
 
         // presets: tap = go, long-press = edit
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -172,7 +179,12 @@ fun WalkScreen(ui: WalkUi, a: WalkActions) {
     }
 
     if (choosingPlan) {
-        PlanSheet(ui.presets, ui.unit, onPick = { choosingPlan = false; a.startPlan(it) }, onDismiss = { choosingPlan = false })
+        PlanSheet(ui.presets, ui.unit, onPick = { choosingPlan = false; a.startPlan(it) },
+            onGoal = { choosingPlan = false; choosingGoal = true }, onDismiss = { choosingPlan = false })
+    }
+
+    if (choosingGoal) {
+        GoalSheet(ui, onStart = { g, i -> choosingGoal = false; a.startGoal(g, i) }, onDismiss = { choosingGoal = false })
     }
 
     if (customizing) {
@@ -486,39 +498,129 @@ private fun PausedCard(saveInMs: Long?, held: Boolean, hold: () -> Unit, finish:
 /** Pick a hands-free plan. Speeds come from the presets, so plans follow your own pace. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlanSheet(presets: List<Double>, unit: SpeedUnit, onPick: (Plan) -> Unit, onDismiss: () -> Unit) {
+private fun PlanSheet(presets: List<Double>, unit: SpeedUnit, onPick: (Plan) -> Unit, onGoal: () -> Unit, onDismiss: () -> Unit) {
     val pal = LocalPal.current
     val speeds = PART_NAMES.indices.joinToString(" · ") { "${PART_NAMES[it]} ${fmtSpeed(presets[it], unit)}" }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = pal.panel2, contentColor = pal.text) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Hands-free plans", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Walk to a goal", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            SheetRow("Distance or steps", null, "At your goal the belt stops, or your phone just tells you", "Set a goal for this walk", onGoal)
+            Text("Hands-free plans", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             Text("OpenPad changes the speed for you and stops the belt at the end. STOP, − / +, the rail or a preset take back control.",
                 color = pal.dim)
             Text("Your presets: $speeds ${unit.speed}", color = pal.dim, fontSize = 14.sp)
             PLANS.forEach { p ->
-                androidx.compose.material3.Surface(
-                    onClick = { onPick(p) }, shape = RoundedCornerShape(16.dp), color = pal.panel, contentColor = pal.text,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Start ${p.name}, ${p.seconds / 60} minutes: ${p.about}" },
-                ) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(p.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text("${p.seconds / 60} min", color = pal.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Text(p.about, color = pal.dim, fontSize = 13.sp)
-                    }
-                }
+                SheetRow(p.name, "${p.seconds / 60} min", p.about, "Start ${p.name}, ${p.seconds / 60} minutes: ${p.about}") { onPick(p) }
             }
             PadButton("Cancel", onDismiss, Modifier.fillMaxWidth(), height = 56.dp)
         }
     }
 }
 
+/** One tappable choice in a sheet: a name, an optional value on the right, and a line about it. */
+@Composable
+private fun SheetRow(name: String, value: String?, about: String, label: String, onClick: () -> Unit) {
+    val pal = LocalPal.current
+    androidx.compose.material3.Surface(
+        onClick = onClick, shape = RoundedCornerShape(16.dp), color = pal.panel, contentColor = pal.text,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (value != null) Text(value, color = pal.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(about, color = pal.dim, fontSize = 13.sp)
+        }
+    }
+}
+
+/** Set a goal for this walk. Remembers the last choice, so the usual one is a single tap on Start. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GoalSheet(ui: WalkUi, onStart: (Goal, Int) -> Unit, onDismiss: () -> Unit) {
+    val pal = LocalPal.current
+    val unit = ui.unit
+    val nf = remember { NumberFormat.getIntegerInstance() }
+    val last = remember { ui.lastGoal }
+    var kind by remember { mutableStateOf(last.kind) }
+    var stop by remember { mutableStateOf(last.stop) }
+    var preset by remember { mutableStateOf(1) }
+    val walked = if (ui.sessionActive) ui.summary?.distance ?: 0 else 0
+    var meters by remember { mutableStateOf(goalDistance(last.amount, 0, unit)) }
+    val stepsLeft = maxOf(0, ui.stepGoal - ui.stepsToday)
+    val reached = if (kind == GoalKind.STEPS) stepsLeft == 0 else meters <= walked
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = pal.panel2, contentColor = pal.text) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Walk to a goal", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Choices(listOf(GoalKind.DISTANCE to "Distance", GoalKind.STEPS to "Today's steps"), kind) { kind = it }
+            if (kind == GoalKind.DISTANCE) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StepButton("−", { meters = goalDistance(meters, -1, unit) }, Modifier.size(72.dp), height = 72.dp, radius = 36.dp, label = "Shorter")
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("%.1f".format(app.openpad.ftms.distIn(meters, unit)), style = Numbers, fontSize = 60.sp, lineHeight = 60.sp)
+                        Text(if (unit == SpeedUnit.MPH) "miles" else "km", color = pal.dim)
+                    }
+                    StepButton("+", { meters = goalDistance(meters, +1, unit) }, Modifier.size(72.dp), height = 72.dp, radius = 36.dp, label = "Longer")
+                }
+                if (walked > 0) Text("Counts this whole walk: ${fmtDist(walked, unit)} ${unit.dist} so far.", color = pal.dim)
+            } else {
+                Text(if (stepsLeft > 0) "${nf.format(stepsLeft)} steps to go" else "Already reached today", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Today's goal is ${nf.format(ui.stepGoal)} steps. Change it in Settings.", color = pal.dim)
+            }
+            Label("WHEN YOU GET THERE")
+            Choices(listOf(true to "Stop the belt", false to "Just tell me"), stop) { stop = it }
+            if (ui.running) Text("The belt keeps its speed.", color = pal.dim)
+            else {
+                Label("START AT (${unit.speed.uppercase()})")
+                Choices(ui.presets.mapIndexed { i, v -> i to fmtSpeed(v, unit) }, preset) { preset = it }
+            }
+            Text("STOP, a speed change or the remote ends the goal.", color = pal.dim, fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PadButton("Cancel", onDismiss, Modifier.weight(1f), height = 60.dp)
+                PadButton(if (ui.running) "Set goal" else "Start belt", {
+                    onStart(Goal(kind, if (kind == GoalKind.STEPS) ui.stepGoal else meters, stop), preset)
+                }, Modifier.weight(1f), bg = pal.accent, fg = pal.onAccent, enabled = !reached, height = 60.dp)
+            }
+        }
+    }
+}
+
+/** The goal in progress: what's left, what happens there, and End. */
+@Composable
+private fun GoalCard(g: GoalUi, unit: SpeedUnit, end: () -> Unit) {
+    val nf = remember { NumberFormat.getIntegerInstance() }
+    val steps = g.goal.kind == GoalKind.STEPS
+    ProgressCard(
+        title = if (steps) "GOAL · ${nf.format(g.goal.amount)} STEPS TODAY" else "GOAL · ${fmtDist(g.goal.amount, unit)} ${unit.dist.uppercase()}",
+        sub = if (g.goal.stop) "Then the belt stops" else "Then your phone tells you",
+        progress = g.pos.progress, endLabel = "End the goal and keep walking at this speed", end = end,
+    ) {
+        Text(if (steps) nf.format(g.pos.left) else fmtDist(g.pos.left, unit), style = Numbers, fontSize = 18.sp)
+        Text(if (steps) " steps to go" else " ${unit.dist} to go", color = LocalPal.current.dim, fontSize = 14.sp)
+    }
+}
+
 /** A plan in progress: this part, its speed and time left, what comes next, and End. */
 @Composable
 private fun PlanCard(p: PlanUi, unit: SpeedUnit, end: () -> Unit) {
+    ProgressCard(
+        title = "${p.name.uppercase()} · ${fmtTime(p.totalLeft)} LEFT",
+        sub = if (p.next != null && p.nextKmh != null) "Next: ${p.next} ${fmtSpeed(p.nextKmh, unit)} ${unit.speed}" else "Then the belt stops",
+        progress = p.progress, endLabel = "End the plan and keep walking at this speed", end = end,
+    ) {
+        Text("${p.part} ${fmtSpeed(p.kmh, unit)}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(" ${unit.speed} · ", color = LocalPal.current.dim, fontSize = 14.sp)
+        Text(fmtTime(p.partLeft), style = Numbers, fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun ProgressCard(title: String, sub: String, progress: Float, endLabel: String, end: () -> Unit, main: @Composable () -> Unit) {
     val pal = LocalPal.current
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.panel)
@@ -527,19 +629,14 @@ private fun PlanCard(p: PlanUi, unit: SpeedUnit, end: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                Label("${p.name.uppercase()} · ${fmtTime(p.totalLeft)} LEFT")
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("${p.part} ${fmtSpeed(p.kmh, unit)}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text(" ${unit.speed} · ", color = pal.dim, fontSize = 14.sp)
-                    Text(fmtTime(p.partLeft), style = Numbers, fontSize = 18.sp)
-                }
-                Text(if (p.next != null && p.nextKmh != null) "Next: ${p.next} ${fmtSpeed(p.nextKmh, unit)} ${unit.speed}" else "Then the belt stops",
-                    color = pal.dim, fontSize = 13.sp)
+                Label(title)
+                Row(verticalAlignment = Alignment.Bottom) { main() }
+                Text(sub, color = pal.dim, fontSize = 13.sp)
             }
-            StepButton("End", end, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = "End the plan and keep walking at this speed")
+            StepButton("End", end, height = 48.dp, radius = 14.dp, fontSize = 16.sp, label = endLabel)
         }
         Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(pal.line)) {
-            Box(Modifier.fillMaxWidth(p.progress.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(pal.accent))
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(pal.accent))
         }
     }
 }
