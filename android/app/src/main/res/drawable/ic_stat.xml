@@ -1,7 +1,10 @@
+<!-- Status bar icon: the launcher pad, simplified so it reads at 24dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="512" android:viewportHeight="512">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M84,300 h344 a28,28 0 0 1 0,56 h-344 a28,28 0 0 1 0,-56 z"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M240,128 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0 z"/>
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
-        android:pathData="M268,176 l-40,72 36,20 -20,32 M268,176 l28,60 44,8 M240,214 l-44,22"/>
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:translateX="-0.300" android:translateY="-1.633" android:scaleX="0.0205" android:scaleY="0.0205">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M690,745 L1065,490 C1125,445 1085,385 990,385 H740 C680,385 650,395 615,420 L215,680 C160,715 134,745 134,800 V840 C134,870 145,885 171,889 V900 C171,945 275,945 275,900 L620,926 V945 C620,985 740,985 740,945 V930 C770,915 785,895 785,865 V850 C785,800 755,780 700,775 L290,745 L670,500 C690,487 705,480 740,480 H930 L600,705 V738 Z"/>
+        <path android:fillColor="#FFFFFFFF" android:pathData="M1140,540 V640 C1140,665 1125,675 1115,682 V700 C1115,740 1035,750 1035,735 L845,865 V765 L1080,605 C1110,585 1130,565 1140,540 Z"/>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="62" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+            android:pathData="M150,345 H450 M95,455 H330 M60,565 H215"/>
+    </group>
 </vector>
