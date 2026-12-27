@@ -327,12 +327,12 @@ private fun SheetButtons(left: String, onLeft: () -> Unit, right: String, onRigh
     }
 }
 
-/** A large value between − and +. [onStep] gets -1 or +1. */
+/** A large value between − and +. [onStep] gets -1 or +1; [readAsOne]: TalkBack reads value and unit together. */
 @Composable
-private fun Stepper(value: String, unit: String, size: Int, less: String, more: String, onStep: (Int) -> Unit, valueModifier: Modifier = Modifier) {
+private fun Stepper(value: String, unit: String, size: Int, less: String, more: String, readAsOne: Boolean = false, onStep: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         StepButton("−", { onStep(-1) }, Modifier.size(72.dp), height = 72.dp, radius = 36.dp, label = less)
-        Column(Modifier.weight(1f).then(valueModifier), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).then(if (readAsOne) Modifier.semantics(mergeDescendants = true) {} else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = Numbers, fontSize = size.sp, lineHeight = size.sp)
             Text(unit, color = LocalPal.current.dim)
         }
@@ -472,7 +472,7 @@ private fun PresetEditor(i: Int, start: Double, unit: SpeedUnit, range: SpeedRan
     Sheet(onDismiss, scroll = false, gap = 18.dp) {
         SheetTitle("Edit preset ${i + 1}")
         Text("Long-press any preset to change it. Saved on this phone only.", color = pal.dim)
-        Stepper(fmtSpeed(v, unit), unit.speed, 72, "Lower by 0.1", "Raise by 0.1", { v = stepSpeed(v, it, unit, range) })
+        Stepper(fmtSpeed(v, unit), unit.speed, 72, "Lower by 0.1", "Raise by 0.1") { v = stepSpeed(v, it, unit, range) }
         SheetButtons("Reset", { v = DEFAULT_PRESETS[i] }, "Save", { onSave(v) })
     }
 }
@@ -565,8 +565,9 @@ private fun GoalSheet(ui: WalkUi, onStart: (Goal, Int) -> Unit, onDismiss: () ->
         SheetTitle("Walk to a goal")
         Choices(listOf(GoalKind.DISTANCE to "Distance", GoalKind.STEPS to "Today's steps"), kind) { kind = it }
         if (kind == GoalKind.DISTANCE) {
-            Stepper("%.1f".format(distIn(meters, unit)), if (unit == SpeedUnit.MPH) "miles" else "km", 60, "Shorter", "Longer",
-                { meters = goalDistance(meters, it, unit) }, Modifier.semantics(mergeDescendants = true) {})
+            Stepper("%.1f".format(distIn(meters, unit)), if (unit == SpeedUnit.MPH) "miles" else "km", 60, "Shorter", "Longer", readAsOne = true) {
+                meters = goalDistance(meters, it, unit)
+            }
             if (walked > 0) Text("Counts this whole walk: ${fmtDist(walked, unit)} ${unit.dist} so far.", color = pal.dim)
         } else {
             Text(if (stepsLeft > 0) "${nf.format(stepsLeft)} steps to go" else "Already reached today", fontSize = 20.sp, fontWeight = FontWeight.Bold)
