@@ -78,24 +78,15 @@
     <button id="b-finish" class="btn" aria-label="Finish and save this walk now">Finish</button>
   </div>
 
+  <!-- The plan or the goal in progress; only one runs at a time. -->
   <div id="plan" class="paused plan" hidden>
     <div class="grow">
       <span id="plan-title" class="label"></span>
       <b id="plan-now"></b>
       <span id="plan-next" class="hint"></span>
     </div>
-    <button id="b-plan-end" class="btn" aria-label="End the plan and keep walking at this speed">End</button>
+    <button id="b-plan-end" class="btn">End</button>
     <div class="bar-track"><div id="plan-fill"></div></div>
-  </div>
-
-  <div id="goal" class="paused plan" hidden>
-    <div class="grow">
-      <span id="goal-title" class="label"></span>
-      <b id="goal-now"></b>
-      <span id="goal-next" class="hint"></span>
-    </div>
-    <button id="b-goal-end" class="btn" aria-label="End the goal and keep walking at this speed">End</button>
-    <div class="bar-track"><div id="goal-fill"></div></div>
   </div>
 
   <div class="presets" id="presets">

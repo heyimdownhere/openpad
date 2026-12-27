@@ -190,8 +190,7 @@ function render() {
   prop('b-main', 'disabled', !connected && !isRunning);
   renderSlider(canAdjust);
   renderPresets(connected);
-  renderPlan(connected);
-  renderGoal();
+  renderCard(connected);
 }
 
 // ---------- speed slider (vertical, right-thumb rail) ----------
@@ -377,17 +376,6 @@ function goalTick() {
   toast(`Goal reached: ${fmtDist(g.amount)} ${distLabel(unit)}${g.stop ? '' : '. The belt is still going.'}`);
   if (g.stop) emergencyStop();
 }
-function renderGoal() {
-  const pos = goalRunner.position(walkNow());
-  prop('goal', 'hidden', !pos);
-  if (!pos) return;
-  const g = goalRunner.goal;
-  text('goal-title', `Goal · ${fmtDist(g.amount)} ${distLabel(unit)}`);
-  text('goal-now', `${fmtDist(pos.left)} ${distLabel(unit)} to go`);
-  text('goal-next', g.stop ? 'Then the belt stops' : 'Then OpenPad tells you');
-  style('goal-fill', 'width', (pos.progress * 100).toFixed(1) + '%');
-}
-for (const id of ['b-goal-end', 'b-plan-end']) tap(id, () => { endPlan('button'); render(); });
 
 // The goal sheet: remembers the last choice, so the usual one is a single tap on Start.
 const GOAL_KEY = 'openpad.goal';
@@ -443,18 +431,30 @@ function planTick() {
     emergencyStop();
   }
 }
-function renderPlan(connected) {
-  const pos = planRunner.position(Date.now());
-  prop('b-plans', 'hidden', !connected || !!pos || goalRunner.active);
-  prop('plan', 'hidden', !pos);
-  if (!pos) return;
-  const p = planRunner.plan;
-  const u = speedLabel(unit);
-  text('plan-title', `${p.name} · ${fmtTime(pos.totalLeft)} left`);
-  text('plan-now', `${PART_NAMES[pos.part.preset]} ${fmtSpeed(presets[pos.part.preset])} ${u} · ${fmtTime(pos.partLeft)}`);
-  text('plan-next', pos.next ? `Next: ${PART_NAMES[pos.next.preset]} ${fmtSpeed(presets[pos.next.preset])} ${u}` : 'Then the belt stops');
-  style('plan-fill', 'width', ((1 - pos.totalLeft / planSeconds(p)) * 100).toFixed(1) + '%');
+/** The card for the plan or goal in progress. */
+function renderCard(connected) {
+  const plan = planRunner.position(Date.now());
+  const goal = goalRunner.position(walkNow());
+  prop('b-plans', 'hidden', !connected || !!plan || !!goal);
+  prop('plan', 'hidden', !plan && !goal);
+  if (!plan && !goal) return;
+  attr($('b-plan-end'), 'aria-label', `End the ${plan ? 'plan' : 'goal'} and keep walking at this speed`);
+  if (plan) {
+    const u = speedLabel(unit);
+    const walk = (part) => `${PART_NAMES[part.preset]} ${fmtSpeed(presets[part.preset])} ${u}`;
+    text('plan-title', `${planRunner.plan.name} · ${fmtTime(plan.totalLeft)} left`);
+    text('plan-now', `${walk(plan.part)} · ${fmtTime(plan.partLeft)}`);
+    text('plan-next', plan.next ? `Next: ${walk(plan.next)}` : 'Then the belt stops');
+  } else {
+    const g = goalRunner.goal;
+    text('plan-title', `Goal · ${fmtDist(g.amount)} ${distLabel(unit)}`);
+    text('plan-now', `${fmtDist(goal.left)} ${distLabel(unit)} to go`);
+    text('plan-next', g.stop ? 'Then the belt stops' : 'Then OpenPad tells you');
+  }
+  const done = plan ? 1 - plan.totalLeft / planSeconds(planRunner.plan) : goal.progress;
+  style('plan-fill', 'width', (done * 100).toFixed(1) + '%');
 }
+tap('b-plan-end', () => { endPlan('button'); render(); });
 tap('b-plans', () => {
   $('plan-speeds').textContent = 'Your presets: ' + PART_NAMES.map((n, i) => `${n} ${fmtSpeed(presets[i])}`).join(' · ') + ' ' + speedLabel(unit);
   $('plan-list').replaceChildren(...PLANS.map((plan) => {
