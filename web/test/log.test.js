@@ -9,7 +9,7 @@ function memStorage() {
 const mk = () => { let t = 0; const log = createLog({ storage: memStorage(), now: () => (t += 1000) }); return log; };
 
 test('scrub masks Bluetooth addresses, emails and long numbers', () => {
-  assert.equal(scrub('dev 58:18:62:3b:14:fd ok'), 'dev XX:XX:XX:XX:14:FD ok');
+  assert.equal(scrub('dev 12:34:56:78:9a:bc ok'), 'dev XX:XX:XX:XX:9A:BC ok');
   assert.equal(scrub('mail me a.b@example.com'), 'mail me [redacted]');
   assert.equal(scrub('call 3125550123'), 'call [redacted]');
   assert.equal(scrub('x'.repeat(500)).length, 120);

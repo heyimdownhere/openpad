@@ -1,330 +1,202 @@
 # How OpenPad works
 
-OpenPad is a small, private replacement for the KS Fit app. It controls a
-KingSmith WalkingPad **C2S** directly over Bluetooth Low Energy. It has no
-account, no analytics SDKs and no servers: workout data stays on the phone
-unless you export it.
+The C2S speaks a public Bluetooth standard, the Fitness Machine Service (FTMS), so OpenPad can
+control it without KingSmith's app. This page covers the protocol, where the C2S departs from it,
+and what the app does about that.
 
-This document explains what we found, how the treadmill's Bluetooth protocol
-works, and how the app uses it.
+## Why not KS Fit
 
----
+I looked at KS Fit 6.6.5 (`com.kingsmith.xiaojin`). To control a treadmill, it ships:
 
-## 1. Background: why not just use KS Fit?
+- analytics and tracking SDKs: Umeng (Alibaba), Tencent Bugly, Alipay security, Facebook and
+  Firebase, plus push SDKs from Xiaomi, Huawei, Vivo, Oppo and Meizu
+- permission requests for SMS, call log, phone calls, accounts, camera, location and system logs
+  (the SMS and call-log code forwards notifications to their smartwatch)
+- `QUERY_ALL_PACKAGES`, which lets it see every installed app
+- live connections to servers in China
 
-We analysed KS Fit 6.6.5 (`com.kingsmith.xiaojin`). The analysis files are in
-`~/projects/ksfit/` and are deliberately **not** part of this repo. To control
-a treadmill, the app ships:
+I found no proof that it sends personal data anywhere, but a belt doesn't need any of this to move.
+The analysis files are kept out of this repo.
 
-- Analytics and tracking SDKs: Umeng (Alibaba), Tencent Bugly, Alipay security
-  SDK, Facebook, Firebase, and push SDKs from Xiaomi, Huawei, Vivo, Oppo and
-  Meizu.
-- Permission requests for SMS, call log, phone calls, accounts, camera,
-  location and system logs. The SMS and call-log code forwards notifications to
-  their smartwatch.
-- `QUERY_ALL_PACKAGES`, which lets it see every installed app.
-- Live connections to servers in China.
+## What the treadmill exposes
 
-We found no proof that it exfiltrates personal data. But none of this is
-needed to make a belt move, so we went around the app.
+It advertises itself as `KS-AP-C2S`. The list of services comes from the phone's Bluetooth cache
+(`adb shell dumpsys bluetooth_manager`).
 
-**Important:** OpenPad contains **no KS Fit code**. The treadmill speaks a
-public Bluetooth standard (FTMS, below), and OpenPad is written from that
-specification. Reading the decompiled app only told us *which* protocol to
-use.
-
----
-
-## 2. What the treadmill exposes
-
-The phone had already cached the treadmill's GATT table (its list of
-Bluetooth services) from KS Fit sessions. We read it with
-`adb shell dumpsys bluetooth_manager`.
-
-- **Advertised name:** `KS-AP-C2S`
-- **Address:** ends in `14:FD`
-
-| Service UUID | Name | Used by OpenPad? |
+| Service | What it is | Used by OpenPad |
 |---|---|---|
-| `0x1800` | Generic Access (device name) | no |
-| `0x1801` | Generic Attribute | no |
-| `0x180A` | Device Information (model, firmware, manufacturer) | read once, for display |
-| **`0x1826`** | **Fitness Machine Service (FTMS)** | **yes: this is everything we need** |
-| `24e2521c-f63b-48ed-85be-c5330a00fdf7` | KingSmith "FTMS supplement" (`…0b00` notify, `…0d00` write) | listen-only, plus one experimental read ([private-channel.md](private-channel.md)) |
-| `5833ff01-9b8b-5191-6142-22a4536ef123` | Unknown, probably the Bluetooth chip vendor's | listen-only |
+| `0x1800`, `0x1801` | Generic Access, Generic Attribute | no |
+| `0x180A` | Device Information | only while Listen is on; never the serial number |
+| **`0x1826`** | **Fitness Machine Service** | **yes, for everything that matters** |
+| `24e2521c-f63b-48ed-85be-c5330a00fdf7` | KingSmith's "FTMS supplement" | optional, see [private-channel.md](private-channel.md) |
+| `5833ff01-9b8b-5191-6142-22a4536ef123` | unknown, probably the Bluetooth chip vendor's | listen-only |
 
-> **Correction (2026-12-05):** an earlier version of this table listed
-> `e73e0001…` and `eed6d5cc…` as the C2S's private services. Those came from
-> a *different* device in the phone's GATT cache. The C2S's own table is the
-> one above.
+Inside the Fitness Machine Service:
 
-### FTMS characteristics on the C2S
-
-| UUID | Name | Properties | What it does |
+| Characteristic | Name | Properties | What it does |
 |---|---|---|---|
-| `0x2ACC` | Fitness Machine Feature | read | Bitmask of what the machine supports |
-| `0x2ACD` | **Treadmill Data** | notify | Live stats about once a second: speed, distance, time, calories, steps… |
-| `0x2AD3` | Training Status | read, notify | Idle / warming up / running / cooling down… |
-| `0x2AD4` | Supported Speed Range | read | Min speed, max speed, step size |
-| `0x2AD5` | Supported Inclination Range | read | Exposed but the C2S has no incline (expected to be 0–0) |
-| `0x2AD7` | Supported Heart Rate Range | read | Unused |
-| `0x2AD9` | **Fitness Machine Control Point** | write, indicate | **Commands**: start, stop, set speed |
-| `0x2ADA` | Fitness Machine Status | read, notify | Events such as "stopped by user (remote)" or "speed changed" |
+| `0x2ACC` | Fitness Machine Feature | read | what the machine supports (not used) |
+| `0x2ACD` | **Treadmill Data** | notify | live numbers, about once a second |
+| `0x2AD3` | Training Status | read, notify | idle, warming up, running… (not used) |
+| `0x2AD4` | Supported Speed Range | read | minimum, maximum and step |
+| `0x2AD5` | Supported Inclination Range | read | the C2S has no incline |
+| `0x2AD7` | Supported Heart Rate Range | read | not used |
+| `0x2AD9` | **Control Point** | write, indicate | commands: start, stop, set speed |
+| `0x2ADA` | Machine Status | read, notify | events, such as a press on the remote |
 
-FTMS is defined by the Bluetooth SIG in the *Fitness Machine Service 1.0*
-specification. Zwift, Kinomap and other apps use the same standard to talk to
-treadmills and bikes.
+Short UUIDs like `0x2ACD` stand for `00002acd-0000-1000-8000-00805f9b34fb`. The treadmill accepts
+**one connection at a time**: while KS Fit is connected, OpenPad can't find it. Force-stop KS Fit.
 
----
+## The protocol
 
-## 3. Bluetooth LE in 60 seconds
+All multi-byte numbers are little-endian.
 
-- The treadmill is a **peripheral** that advertises its name. The phone is the
-  **central** and connects to it.
-- After connecting, data is organised as **services**, which contain
-  **characteristics**. Each has a UUID. Short ones like `0x2ACD` expand to
-  `00002acd-0000-1000-8000-00805f9b34fb`.
-- You can **read** a characteristic, **write** to it, or **subscribe** to it.
-  A *notify* subscription pushes updates to you. *Indicate* does the same but
-  the phone acknowledges each update.
-- **Only one central can be connected at a time.** KS Fit must be fully
-  closed (force-stop it) or the C2S will not be visible.
+### Live data (`0x2ACD`)
 
----
+Every notification starts with 16 bits of flags that say which fields follow, always in this order:
 
-## 4. The protocol in detail
-
-All multi-byte numbers are **little-endian**.
-
-### 4.1 Reading live data: Treadmill Data (`0x2ACD`)
-
-Every notification starts with a 16-bit **flags** field. The flags say which
-fields follow, in this fixed order:
-
-| Flag bit | Field(s) present | Type | Unit |
+| Bit | Fields | Type | Unit |
 |---|---|---|---|
-| bit 0 **= 0** | Instantaneous Speed | uint16 | 0.01 km/h |
-| 1 | Average Speed | uint16 | 0.01 km/h |
-| 2 | Total Distance | **uint24** | metres |
-| 3 | Inclination, Ramp Angle | sint16, sint16 | 0.1 %, 0.1° |
-| 4 | Positive / Negative Elevation Gain | uint16, uint16 | 0.1 m |
-| 5 | Instantaneous Pace | uint8 | 0.1 km/min |
-| 6 | Average Pace | uint8 | 0.1 km/min |
-| 7 | Total Energy, Energy/hour, Energy/min | uint16, uint16, uint8 | kcal |
-| 8 | Heart Rate | uint8 | bpm |
-| 9 | Metabolic Equivalent | uint8 | 0.1 MET |
-| 10 | Elapsed Time | uint16 | seconds |
-| 11 | Remaining Time | uint16 | seconds |
-| 12 | Force on Belt, Power Output | sint16, sint16 | N, W |
+| 0, **when it's 0** | Speed | uint16 | 0.01 km/h |
+| 1 | Average speed | uint16 | 0.01 km/h |
+| 2 | Total distance | **uint24** | metres |
+| 3 | Inclination, ramp angle | sint16, sint16 | 0.1 %, 0.1° |
+| 4 | Elevation gain up, down | uint16, uint16 | 0.1 m |
+| 5 | Pace | uint8 | 0.1 km/min |
+| 6 | Average pace | uint8 | 0.1 km/min |
+| 7 | Energy total, per hour, per minute | uint16, uint16, uint8 | kcal |
+| 8 | Heart rate | uint8 | bpm |
+| 9 | Metabolic equivalent | uint8 | 0.1 MET |
+| 10 | Elapsed time | uint16 | seconds |
+| 11 | Remaining time | uint16 | seconds |
+| 12 | Force on belt, power | sint16, sint16 | N, W |
+| **13** | **Step count (KingSmith's own, not in FTMS)** | uint24 | steps |
 
-Bit 0 is inverted ("More Data"). When it is **0**, the speed field **is**
-present. A machine may split one reading across several notifications, so the
-parser merges fields as they arrive.
+Bit 0 is inverted: speed is there when the bit is **0**. A machine may split one reading over several
+notifications, so the app merges fields as they arrive.
 
-Example: `84 04 2C 01 5A 00 00 05 00 FF FF FF 3C 00` decodes to
+For example, `84 04 2C 01 5A 00 00 05 00 FF FF FF 3C 00`:
 
-- flags `0x0484`: bit 0 = 0, so speed is present; bit 2 = distance; bit 7 =
-  energy; bit 10 = elapsed time
-- speed `2C 01` = 300 → **3.00 km/h**
-- distance `5A 00 00` = **90 m**
-- energy `05 00` = **5 kcal** total. `FF FF` and `FF` mean "not available" for
-  kcal/hour and kcal/min.
-- elapsed time `3C 00` = **60 s**
+- flags `0x0484`: speed (bit 0 is 0), distance, energy, elapsed time
+- `2C 01` = 300, so 3.00 km/h
+- `5A 00 00` = 90 m
+- `05 00` = 5 kcal; `FF FF` and `FF` mean "not available" for per hour and per minute
+- `3C 00` = 60 s
 
-> The C2S may report **step count** in a manufacturer-specific way, or not at
-> all. FTMS has no step field. If KS Fit shows steps, they may come from the
-> private channel. We will check on the real device (see §7).
+The C2S sends speed, distance, energy, elapsed time and steps.
 
-### 4.2 Sending commands: Control Point (`0x2AD9`)
+### Commands (`0x2AD9`)
 
-Write `[opcode, parameters…]`. The treadmill replies with an **indication** on
-the same characteristic: `[0x80, opcode, result]`.
+Write `[opcode, parameters…]`. The answer comes back as an indication on the same characteristic:
+`[0x80, opcode, result]`.
 
 | Opcode | Command | Parameter |
 |---|---|---|
-| `0x00` | **Request Control** (must be sent first) | none |
+| `0x00` | Request control, needed first | none |
 | `0x01` | Reset | none |
-| `0x02` | **Set Target Speed** | uint16, 0.01 km/h |
-| `0x03` | Set Target Inclination | sint16, 0.1 % (not useful on the C2S) |
-| `0x07` | **Start or Resume** | none |
-| `0x08` | **Stop or Pause** | uint8: `0x01` = stop, `0x02` = pause |
+| `0x02` | Set target speed | uint16, 0.01 km/h |
+| `0x03` | Set target inclination | sint16, 0.1 % (no use on the C2S) |
+| `0x07` | Start or resume | none |
+| `0x08` | Stop or pause | `0x01` stop, `0x02` pause |
 
-| Result code | Meaning |
-|---|---|
-| `0x01` | Success |
-| `0x02` | Op code not supported |
-| `0x03` | Invalid parameter (for example, speed out of range) |
-| `0x04` | Operation failed |
-| `0x05` | Control not permitted (you forgot Request Control) |
+Results: `01` ok, `02` not supported, `03` invalid value (such as a speed out of range), `04` failed,
+`05` not permitted (usually: control wasn't requested).
 
-**Typical session:**
+A short session on the C2S:
 
 ```
-subscribe  0x2AD9 (indications), 0x2ACD, 0x2ADA (notifications)
-read       0x2AD4                 → e.g. min 0.50 km/h, max 6.00 km/h, step 0.10
-write      0x2AD9  00             → request control      ← 80 00 01
-write      0x2AD9  07             → start                ← 80 07 01
-write      0x2AD9  02 2C 01       → set speed 3.00 km/h  ← 80 02 01
-…live 0x2ACD notifications…
-write      0x2AD9  08 01          → stop                 ← 80 08 01
+subscribe  0x2AD9, 0x2ACD, 0x2ADA
+read       0x2AD4        a0 00 80 02 0a 00: 1.60 to 6.40 km/h, step 0.10
+write      00            request control      ← 80 00 01
+write      07            start                ← 80 07 01
+write      02 2C 01      speed 3.00 km/h      ← 80 02 01
+write      08 01         stop                 ← 80 08 05  not permitted
+write      08 02         pause                ← 80 08 01  the belt stops
 ```
 
-### 4.3 Events: Fitness Machine Status (`0x2ADA`)
-
-These are the treadmill telling *us* that something changed, for example when
-you use the physical remote:
+### Events (`0x2ADA`)
 
 | Opcode | Event |
 |---|---|
 | `0x01` | Reset |
-| `0x02` | Stopped or paused by user (param `0x01` stop / `0x02` pause) |
-| `0x04` | Started or resumed by user |
+| `0x02` | Stopped (`01`) or paused (`02`) by the user |
+| `0x03` | Stopped by the safety key |
+| `0x04` | Started or resumed by the user |
 | `0x05` | Target speed changed (uint16, 0.01 km/h) |
-| `0xFF` | Control permission lost (re-send Request Control) |
+| `0xFF` | Control lost: request it again |
 
-The app's UI follows these events, so the remote and the phone stay in sync.
+The app follows these, so the remote and the phone stay in step.
 
-**Remote presses.** Both apps tell the remote's speed changes apart from their
-own (`RemoteWatch.kt` ⇄ `web/js/remote.js`). A `0x05` target that OpenPad
-didn't send recently, and that isn't on the way to one it sent, is a press:
-logged as `remote.press src=status from=… to=…` (km/h). If the treadmill sends
-no such event, the belt moving away from OpenPad's target while OpenPad sent
-nothing is logged as `remote.press src=data dir=up|down` (log only, never acted
-on). Each saved walk adds `remote.walk presses=n`. The C2S (firmware V74.02.26)
-sends `0x05` at once for every press, so its presses log as `src=status`; each
-is 0.8 km/h on the firmware's own grid (2.4 → 3.2 → 4.0).
+## What the C2S does differently
 
-**Fine remote steps** (Settings → Remote steps → Fine, off by default): when a
-`src=status` press arrives while walking, OpenPad sends the previous target
-± 0.1 mph (or 0.1 km/h) instead, logged as `remote.fine from=… to=…`. The belt
-starts toward the remote's 0.5 mph step before the correction lands. It never
-acts on `src=data`, while starting or stopping, or within 5 s of STOP, and it
-pauses itself (`remote.fine.paused`) after 8 fixes in 10 s until the belt
-stops. **Not offered on the C2S** (nor in the demo): tested 2026-12-13, it
-accepts the corrected speed, then 1–3.5 s later sends its own big-step target
-again and the belt settles there. The firmware keeps its own target and steps
-from it, whatever OpenPad set (`fineSupported` decides by the treadmill's name).
+Tested in December 2026 on firmware V74.02.26.
 
----
+- The range is **1.6–6.4 km/h (1.0–4.0 mph)** in steps of 0.1 km/h.
+- Start (`07`) works as in the standard. No private channel or mode change is needed.
+- **Stop (`08 01`) is always refused** with "not permitted", even with control. Pause (`08 02`) is
+  accepted, and the belt takes about 10 s to come to rest.
+- Steps come in flag bit 13.
+- **Every press of the remote** arrives at once as a `0x05` event. A press is 0.8 km/h (0.5 mph) on
+  the firmware's own grid: 2.4 → 3.2 → 4.0. The step is fixed in the firmware, and KS Fit has no
+  setting for it either.
+- The treadmill goes to sleep by itself, and its counters can restart from zero mid-walk.
 
-## 5. App design
+### The remote, and why there are no finer steps
 
-### Platform: a web app using Web Bluetooth (PWA)
+OpenPad tells the remote's changes from its own (`RemoteWatch.kt`, `remote.js`): a `0x05` target it
+didn't send recently, and that isn't on the way to one it did, is a press. It's logged as
+`remote.press src=status from=… to=…` in km/h. For treadmills that send no such event, the belt
+drifting off OpenPad's target is logged as `remote.press src=data dir=up|down`, and never acted on.
+Each saved walk adds `remote.walk presses=n`.
 
-Chrome on Android supports the Web Bluetooth API. OpenPad can therefore be a
-single web page that you "Add to Home screen". It then launches like a normal
-app.
+Settings → Remote steps → **Fine** (off by default) turns a press into 0.1 mph (or 0.1 km/h): OpenPad
+sends the old target plus or minus 0.1 instead, logged as `remote.fine from=… to=…`. The belt starts
+toward the big step before the correction lands. It acts only on `src=status` presses while walking,
+never while starting or stopping or within 5 s of STOP. After 8 fixes in 10 s it pauses itself
+(`remote.fine.paused`) until the belt stops.
 
-- **No app store, no Android SDK, no signing.** It's one HTML/JS file.
-- **Fully local.** No backend. Workout history lives in the browser's
-  IndexedDB, with CSV export.
-- **Requires a secure context.** The page must load over HTTPS or from
-  `localhost`.
-  - Development: run a local server and `adb reverse tcp:8000 tcp:8000`. The
-    phone then opens `http://localhost:8000`, which counts as secure.
-  - Everyday use: host the static files anywhere with HTTPS, such as GitHub
-    Pages, Cloudflare Pages or your own Tailscale node. There are no secrets in
-    the code.
+**It doesn't work on the C2S**, so it's hidden there and in the demo. Tested on 2026-12-13: the C2S
+accepts the corrected speed (`80 02 01`), then 1–3.5 s later sends its own big-step target again, and
+the belt settles there. It keeps its own target and steps from that, whatever OpenPad sets. OpenPad
+takes that second event for an echo of its own command, because it lies between the old and new speed,
+so it doesn't retry and never fights the treadmill. `fineSupported` decides by the treadmill's name.
 
-**Update:** the everyday app is now native Android (Kotlin), for screen-off
-operation and lock-screen STOP. The web app stays as a quick testing tool.
-See [android.md](android.md).
+## Connecting
 
-### Structure
+1. Find a device that advertises `0x1826` or is named `KS-…`. In the web app, the browser's picker
+   does this and needs a tap.
+2. Read the speed range (`0x2AD4`), which sets the limits of the rail.
+3. Subscribe to `0x2AD9`, `0x2ACD` and `0x2ADA`.
+4. Request control. Nothing else is sent until you press something.
 
-```
-openpad/
-├── android/            Native app (everyday use), see docs/android.md
-├── web/                Web Bluetooth app (quick testing)
-│   ├── index.html      UI: big START / STOP, speed rail, presets, live stats
-│   ├── js/ftms.js      Bluetooth layer: connect, subscribe, encode commands
-│   ├── js/parse.js     Pure functions: decode Treadmill Data / status / responses
-│   ├── js/store.js     IndexedDB session history + CSV export
-│   ├── sw.js           Offline copy: network first, cached files when offline
-│   └── test/           Node unit tests using captured byte samples
-└── docs/
-```
+If the link drops, OpenPad retries after 1, 2, 4, 8, then every 15 seconds. It gives up after a
+minute, unless the belt was moving when the link went.
 
-Both apps keep the protocol code free of Bluetooth calls (`parse.js`,
-`Ftms.kt`), so it is unit-tested on the computer with real byte captures,
-without the treadmill.
+A walk starts with the first speed above 0. It's saved once the belt has been still for a minute, if
+it lasted at least 30 seconds.
 
-### Connection flow
+## Safety
 
-1. The user taps **Connect**. `navigator.bluetooth.requestDevice({ filters:
-   [{ services: [0x1826] }, { namePrefix: 'KS-' }] })`. The browser's device
-   picker is a required user gesture.
-2. `gatt.connect()`, then get service `0x1826`.
-3. Read the speed range (`0x2AD4`) to set the slider limits.
-4. Subscribe to `0x2ACD`, `0x2ADA` and `0x2AD9`.
-5. Send **Request Control** (`0x00`).
-6. Enable the controls. Record a session from the first speed above 0 until
-   stop.
-7. If the connection drops, auto-reconnect with backoff. **The belt keeps
-   running on its own when Bluetooth disconnects.**
+- **A lost connection doesn't stop the belt.** If it was moving, a full-screen warning says so. Keep
+  the remote nearby.
+- STOP is the largest button on the screen. It tries pause, stop, control + pause, control + stop,
+  then a bare `08`, until one is accepted. It cancels any speed change still waiting and blocks new
+  ones for 5 s. If all five are refused, a full-screen alarm tells you to use the remote.
+- OpenPad never sends a speed above the treadmill's own maximum. START begins at the minimum speed;
+  a preset, plan or goal starts at its own.
 
----
+## The web app
 
-## 6. Safety
+It uses Web Bluetooth, which Chrome on Android has, and needs a secure page: HTTPS, or `localhost`,
+which is why `dev.sh` uses `adb reverse`. History lives in the browser's IndexedDB. `sw.js` keeps an
+offline copy, network first.
 
-- **A lost connection does not stop the belt.** Keep the physical remote
-  nearby. The app shows a full-screen "DISCONNECTED: use the remote" banner.
-- STOP is the largest button on screen and always enabled while connected.
-  **The C2S refuses FTMS stop (`08 01`) with "not permitted"**, so STOP sends
-  pause (`08 02`) first, which the C2S accepts, then falls back through stop,
-  control + pause, control + stop and bare `08`. If every one is refused, a
-  full-screen alarm tells you to use the remote. STOP also cancels any queued
-  speed change and blocks new ones for 5 s.
-- The app never sends a speed above the treadmill's reported maximum, and it
-  starts at the minimum speed.
-- No commands are sent automatically on connect, apart from Request Control.
+With the screen off, Chrome drops the Bluetooth connection. That, and STOP on the lock screen, is why
+the everyday app is [native Android](android.md).
 
----
+## Legal note
 
-## 7. Open questions to verify on the device (answered)
-
-Answers from testing on the C2S (December 2026):
-
-1. **Start `07` works**; no private channel or mode change needed.
-2. Speed range is **1.6–6.4 km/h (1.0–4.0 mph)**, step 0.1.
-3. Data includes speed, distance, energy, elapsed time and a **step count**
-   in flag bit 13 (a KingSmith extension).
-4. **Stop `08 01` is refused; pause `08 02` works** (see §6).
-
-Original notes:
-
-Tools: **nRF Connect** (free Android app) lets us poke the treadmill by hand
-before writing code. Force-stop KS Fit first.
-
-1. Does the C2S accept FTMS **Start** (`07`), or does it need its private
-   channel (`eed6d5cc…`) or a mode change first? Some WalkingPads only take
-   remote speed commands in "manual" mode.
-2. Exact speed range from `0x2AD4`. We expect 0.5–6.0 km/h for the C2S.
-3. Which Treadmill Data flags it sends. Is there elapsed time, energy, steps?
-4. Does it emit `0x2ADA` events when the physical remote is used?
-
-If (1) fails, the fallback is to observe what KS Fit writes to the private
-characteristic. We can log BLE traffic with Android's *Bluetooth HCI snoop
-log*, open it in Wireshark, and replicate only the minimal commands needed.
-
----
-
-## 8. Roadmap
-
-1. **v0.1:** Connect, live stats, start/stop, speed control. Verify on the C2S.
-2. **v0.2:** Session history (IndexedDB), daily totals, CSV export.
-3. **v0.3:** Installable PWA (manifest, icon, offline cache: done, `web/sw.js`), hosted over HTTPS (not yet).
-4. **v0.2 native:** Android app with screen-off operation, lock-screen
-   controls and on-device history ([android.md](android.md)).
-5. **Later, optional:** Health Connect export, simple programmes (intervals,
-   step goals).
-
----
-
-## 9. Legal note
-
-OpenPad implements a public Bluetooth SIG standard and contains no code or
-assets from KS Fit or KingSmith. The few KingSmith-specific bytes it knows
-(see private-channel.md) are protocol facts, described in our own words. It is for personal use with a device you
-own. "KingSmith", "WalkingPad" and "KS Fit" are trademarks of their owners
-and are used here only to describe compatibility.
+OpenPad implements a public Bluetooth SIG standard (*Fitness Machine Service 1.0*) and contains no code
+or assets from KS Fit or KingSmith. The few KingSmith-specific bytes it knows are protocol facts,
+described in my own words. It's for personal use with a device you own. "KingSmith", "WalkingPad" and
+"KS Fit" are trademarks of their owners and are used here only to describe compatibility.
