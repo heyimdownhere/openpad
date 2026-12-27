@@ -2,24 +2,28 @@ package app.openpad.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -66,7 +70,7 @@ fun PadButton(
             .alpha(if (enabled) 1f else 0.4f)
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(PaddingValues(horizontal = 14.dp, vertical = 10.dp))) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(text, fontSize = fontSize, fontWeight = weight, letterSpacing = if (fontSize > 20.sp) 1.5.sp else 0.sp)
         }
     }
@@ -78,6 +82,16 @@ fun IconText(glyph: String, label: String, onClick: () -> Unit) {
     Surface(onClick = { tap(); onClick() }, color = Color.Transparent, contentColor = LocalPal.current.text,
         shape = RoundedCornerShape(12.dp), modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
         Box(contentAlignment = Alignment.Center) { Text(glyph, fontSize = 22.sp) }
+    }
+}
+
+/** What's done of something, as a thin bar. */
+@Composable
+fun ProgressBar(fraction: Float, height: Dp) {
+    val pal = LocalPal.current
+    val shape = RoundedCornerShape(height / 2)
+    Box(Modifier.fillMaxWidth().height(height).clip(shape).background(pal.line)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().clip(shape).background(pal.accent))
     }
 }
 
