@@ -4,9 +4,7 @@
 
 export const UUID = {
   service: 0x1826,
-  feature: 0x2acc,
   treadmillData: 0x2acd,
-  trainingStatus: 0x2ad3,
   speedRange: 0x2ad4,
   controlPoint: 0x2ad9,
   machineStatus: 0x2ada,
@@ -128,9 +126,12 @@ export function parseStatus(value) {
   }
 }
 
-/** Round to the device step and clamp to its range. Without a range, clamp to 0–6 km/h. */
+/** km/h, until the treadmill reports its own range. */
+export const DEFAULT_RANGE = { min: 0.5, max: 6, step: 0.1 };
+
+/** Round to the device step and clamp to its range. */
 export function clampSpeed(kmh, range) {
-  const { min = 0.5, max = 6, step = 0.1 } = range || {};
+  const { min, max, step } = range || DEFAULT_RANGE;
   const stepped = Math.round(kmh / step) * step;
   return Math.round(Math.min(max, Math.max(min, stepped)) * 100) / 100;
 }

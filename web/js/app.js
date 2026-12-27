@@ -1,5 +1,5 @@
 import { Treadmill } from './ftms.js';
-import { clampSpeed } from './parse.js';
+import { clampSpeed, DEFAULT_RANGE } from './parse.js';
 import { createLog } from './log.js';
 import { SessionTracker } from './session.js';
 import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
@@ -10,6 +10,10 @@ import { fineSupported } from './remote.js';
 
 const VERSION = '0.2.3';
 const $ = (id) => document.getElementById(id);
+const each = (selector, fn) => document.querySelectorAll(selector).forEach(fn);
+const click = (id, fn) => $(id).addEventListener('click', fn);
+/** A click with a short buzz. */
+const tap = (id, fn) => click(id, () => { buzz(); fn(); });
 const log = createLog();
 log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });
 
@@ -33,6 +37,30 @@ function toast(msg) {
   t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2500);
 }
+/** Banner over everything. sub = it's reconnecting. */
+function showBanner(title, text, sub) {
+  $('banner-title').textContent = title;
+  $('banner-text').textContent = text;
+  $('banner-sub').hidden = !sub;
+  $('banner').hidden = false;
+}
+/** A row of choice buttons, each with its value in data-<key>. */
+const onPick = (row, key, fn) => each(`#${row} [data-${key}]`, (b) => b.addEventListener('click', () => fn(b.dataset[key])));
+const showPick = (row, key, value) => each(`#${row} [data-${key}]`, (b) => b.classList.toggle('sel', b.dataset[key] === String(value)));
+/** A saved JSON value, or null if it's missing or doesn't pass ok(). */
+function saved(key, ok) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return ok(v) ? v : null;
+  } catch { return null; }
+}
+/** A new element with a class and text. */
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text) e.textContent = text;
+  return e;
+}
 const fmtTime = (s) => {
   s = Math.max(0, Math.round(s || 0));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
@@ -52,8 +80,9 @@ function show(view) {
   if (view === 'history') renderHistory();
   if (view === 'settings') renderSettings();
 }
-document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
-document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => show(tm.state === 'connected' ? 'walk' : prevView)));
+each('[data-go]', (b) => b.addEventListener('click', () => show(b.dataset.go)));
+each('[data-back]', (b) => b.addEventListener('click', () => show(tm.state === 'connected' ? 'walk' : prevView)));
+each('dialog', (d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); })); // tap backdrop
 
 // ---------- session tracking ----------
 const tracker = new SessionTracker({
@@ -74,7 +103,7 @@ setInterval(() => { tracker.tick(); planTick(); goalTick(); syncWalk(); render()
 // The key name dates from when only held walks were kept.
 const HELD_KEY = 'openpad.heldWalk';
 const WALK_SAVE_MS = 5000;
-let walkKey = null; let walkSavedAt = 0;
+let walkKey = null, walkSavedAt = 0;
 function dropWalk() { localStorage.removeItem(HELD_KEY); walkKey = null; }
 function syncWalk() {
   const s = tracker.current;
@@ -105,9 +134,9 @@ function finishWalk() {
   syncWalk();
   render();
 }
-$('b-hold').addEventListener('click', () => { buzz(); holdWalk(); });
-$('b-finish').addEventListener('click', () => { buzz(); finishWalk(); });
-$('b-finish-held').addEventListener('click', () => { buzz(); finishWalk(); });
+tap('b-hold', holdWalk);
+tap('b-finish', finishWalk);
+tap('b-finish-held', finishWalk);
 
 // ---------- wake lock ----------
 let wake = null;
@@ -166,7 +195,7 @@ function render() {
 }
 
 // ---------- speed slider (vertical, right-thumb rail) ----------
-const range = () => tm.range || { min: 0.5, max: 6, step: 0.1 };
+const range = () => tm.range || DEFAULT_RANGE;
 function renderSlider(enabled) {
   const { min, max } = range();
   const v = ui.target ?? ui.speed;
@@ -208,19 +237,12 @@ async function emergencyStop() {
     stoppingUntil = Date.now() + 20000;
     if (method !== 'pause') toast('Stopped (' + method + ')');
   } catch (e) {
-    showAlarm('Treadmill refused STOP', 'Use the remote or the treadmill’s own button NOW. OpenPad tried every stop command and the treadmill rejected them all (' + e.message + ').');
+    navigator.vibrate?.([300, 100, 300, 100, 300]);
+    showBanner('Treadmill refused STOP', 'Use the remote or the treadmill’s own button NOW. OpenPad tried every stop command and the treadmill rejected them all (' + e.message + ').');
   } finally {
     stopping = false;
     render();
   }
-}
-
-function showAlarm(title, text) {
-  navigator.vibrate?.([300, 100, 300, 100, 300]);
-  $('banner-title').textContent = title;
-  $('banner-text').textContent = text;
-  $('banner-sub').hidden = true;
-  $('banner').hidden = false;
 }
 
 // The user's own speed change (rail, keys, − / +, a remote fix): it takes back control from a plan.
@@ -265,17 +287,11 @@ function changeSpeed(kmh, { now = false } = {}) {
 // ---------- presets: tap to go, long-press to edit ----------
 const PRESET_KEY = 'openpad.presets.kmh';
 const DEFAULT_PRESETS = [1.5, 2.5, 3.7].map((mph) => Math.round(fromSpeed(mph, 'mph') * 100) / 100); // stored in km/h
-let presets = (() => {
-  try {
-    const p = JSON.parse(localStorage.getItem(PRESET_KEY));
-    if (Array.isArray(p) && p.length === 3 && p.every((x) => typeof x === 'number' && x > 0 && x < 20)) return p;
-  } catch { /* fall through */ }
-  return DEFAULT_PRESETS.slice();
-})();
-const savePresets = () => localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
+const presets = saved(PRESET_KEY, (p) => Array.isArray(p) && p.length === 3 && p.every((x) => typeof x === 'number' && x > 0 && x < 20))
+  ?? DEFAULT_PRESETS.slice();
 
 function renderPresets(connected) {
-  document.querySelectorAll('.preset').forEach((b) => {
+  each('.preset', (b) => {
     const v = presets[+b.dataset.i];
     const t = fmtSpeed(v);
     if (b.textContent !== t) b.textContent = t;
@@ -285,7 +301,7 @@ function renderPresets(connected) {
   });
 }
 
-async function goPreset(v) {
+function goPreset(v) {
   buzz();
   if (Date.now() < stopHoldUntil) return;
   endPlan('manual', true);
@@ -309,10 +325,16 @@ async function go(v) {
 
 // ---------- hands-free plans ----------
 const planRunner = new PlanRunner();
+/** Whether a plan or goal can start now; says why if not. */
+function canBegin() {
+  if (tm.state !== 'connected') toast('Connect the treadmill first');
+  else if (stopping || Date.now() < stoppingUntil) toast('Wait for the belt to stop');
+  else return true;
+  return false;
+}
 /** Run a plan: starts the belt if it's stopped. STOP, − / +, the rail, a preset or a remote press take back control. */
 function startPlan(plan) {
-  if (tm.state !== 'connected') return toast('Connect the treadmill first');
-  if (stopping || Date.now() < stoppingUntil) return toast('Wait for the belt to stop');
+  if (!canBegin()) return;
   stopHoldUntil = 0;
   endPlan('plan');
   const pos = planRunner.start(plan, Date.now());
@@ -341,8 +363,7 @@ const walkNow = () => {
  * then on nothing here touches the belt.
  */
 function startGoal(goal, i) {
-  if (tm.state !== 'connected') return toast('Connect the treadmill first');
-  if (stopping || Date.now() < stoppingUntil) return toast('Wait for the belt to stop');
+  if (!canBegin()) return;
   endPlan('goal');
   if (!goalRunner.start(goal, walkNow())) { toast("You've already walked that far"); return render(); }
   log.add('goal.start', { kind: goal.kind, stop: goal.stop });
@@ -370,54 +391,44 @@ function renderGoal() {
   text('goal-next', g.stop ? 'Then the belt stops' : 'Then OpenPad tells you');
   style('goal-fill', 'width', (pos.progress * 100).toFixed(1) + '%');
 }
-$('b-goal-end').addEventListener('click', () => { buzz(); endPlan('button'); render(); });
+for (const id of ['b-goal-end', 'b-plan-end']) tap(id, () => { endPlan('button'); render(); });
 
 // The goal sheet: remembers the last choice, so the usual one is a single tap on Start.
 const GOAL_KEY = 'openpad.goal';
-const pick = (() => {
-  try {
-    const g = JSON.parse(localStorage.getItem(GOAL_KEY));
-    if (Number.isInteger(g?.amount) && g.amount > 0 && g.amount <= 100000 && typeof g.stop === 'boolean') return { amount: g.amount, stop: g.stop, preset: 1 };
-  } catch { /* fall through */ }
-  return { amount: DEFAULT_GOAL_M, stop: true, preset: 1 };
-})();
+const { amount, stop } = saved(GOAL_KEY, (g) => Number.isInteger(g?.amount) && g.amount > 0 && g.amount <= 100000 && typeof g.stop === 'boolean')
+  ?? { amount: DEFAULT_GOAL_M, stop: true };
+const pick = { amount, stop, preset: 1 };
 function renderGoalSheet() {
   const walked = walkNow().distance;
   $('g-val').textContent = distIn(pick.amount, unit).toFixed(1);
   $('g-unit').textContent = unit === 'mph' ? 'miles' : 'km';
   $('g-walked').hidden = !walked;
   $('g-walked').textContent = `Counts this whole walk: ${fmtDist(walked)} ${distLabel(unit)} so far.`;
-  document.querySelectorAll('#g-stop [data-stop]').forEach((b) => b.classList.toggle('sel', (b.dataset.stop === '1') === pick.stop));
+  showPick('g-stop', 'stop', pick.stop ? 1 : 0);
   $('g-start-at').hidden = running();
   $('g-start-label').textContent = `Start at (${speedLabel(unit)})`;
-  document.querySelectorAll('#g-presets [data-i]').forEach((b) => {
-    b.textContent = fmtSpeed(presets[+b.dataset.i]);
-    b.classList.toggle('sel', +b.dataset.i === pick.preset);
-  });
+  each('#g-presets [data-i]', (b) => (b.textContent = fmtSpeed(presets[+b.dataset.i])));
+  showPick('g-presets', 'i', pick.preset);
   $('g-keeps').hidden = !running();
   $('g-go').textContent = running() ? 'Set goal' : 'Start belt';
   $('g-go').disabled = pick.amount <= walked;
 }
-function stepGoalDistance(d) { buzz(); pick.amount = goalDistance(pick.amount, d, unit); renderGoalSheet(); }
-$('g-up').addEventListener('click', () => stepGoalDistance(+1));
-$('g-down').addEventListener('click', () => stepGoalDistance(-1));
-document.querySelectorAll('#g-stop [data-stop]').forEach((b) => b.addEventListener('click', () => { buzz(); pick.stop = b.dataset.stop === '1'; renderGoalSheet(); }));
-document.querySelectorAll('#g-presets [data-i]').forEach((b) => b.addEventListener('click', () => { buzz(); pick.preset = +b.dataset.i; renderGoalSheet(); }));
-$('b-goal').addEventListener('click', () => {
-  buzz();
+tap('g-up', () => { pick.amount = goalDistance(pick.amount, +1, unit); renderGoalSheet(); });
+tap('g-down', () => { pick.amount = goalDistance(pick.amount, -1, unit); renderGoalSheet(); });
+onPick('g-stop', 'stop', (v) => { buzz(); pick.stop = v === '1'; renderGoalSheet(); });
+onPick('g-presets', 'i', (v) => { buzz(); pick.preset = +v; renderGoalSheet(); });
+tap('b-goal', () => {
   $('plan-sheet').close();
   pick.amount = goalDistance(pick.amount, 0, unit);
   pick.preset = 1;
   renderGoalSheet();
   $('goal-sheet').showModal();
 });
-$('g-go').addEventListener('click', () => {
-  buzz();
+tap('g-go', () => {
   $('goal-sheet').close();
   localStorage.setItem(GOAL_KEY, JSON.stringify({ amount: pick.amount, stop: pick.stop }));
   startGoal({ kind: 'distance', amount: pick.amount, stop: pick.stop }, pick.preset);
 });
-$('goal-sheet').addEventListener('click', (e) => { if (e.target === $('goal-sheet')) $('goal-sheet').close(); }); // tap backdrop
 
 function planTick() {
   if (!planRunner.active) return;
@@ -448,86 +459,63 @@ function renderPlan(connected) {
   text('plan-next', pos.next ? `Next: ${PART_NAMES[pos.next.preset]} ${fmtSpeed(presets[pos.next.preset])} ${u}` : 'Then the belt stops');
   style('plan-fill', 'width', ((1 - pos.totalLeft / planSeconds(p)) * 100).toFixed(1) + '%');
 }
-$('b-plan-end').addEventListener('click', () => { buzz(); endPlan('button'); render(); });
-$('b-plans').addEventListener('click', () => {
-  buzz();
-  const u = speedLabel(unit);
-  $('plan-speeds').textContent = 'Your presets: ' + PART_NAMES.map((n, i) => `${n} ${fmtSpeed(presets[i])}`).join(' · ') + ' ' + u;
+tap('b-plans', () => {
+  $('plan-speeds').textContent = 'Your presets: ' + PART_NAMES.map((n, i) => `${n} ${fmtSpeed(presets[i])}`).join(' · ') + ' ' + speedLabel(unit);
   $('plan-list').replaceChildren(...PLANS.map((plan) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'btn';
-    const top = document.createElement('span'); top.className = 'top';
-    const name = document.createElement('span'); name.textContent = plan.name;
-    const mins = document.createElement('i'); mins.textContent = `${planSeconds(plan) / 60} min`;
-    top.append(name, mins);
-    const about = document.createElement('small'); about.textContent = plan.about;
-    b.append(top, about);
-    b.setAttribute('aria-label', `Start ${plan.name}, ${planSeconds(plan) / 60} minutes: ${plan.about}`);
+    const b = el('button', 'btn');
+    b.type = 'button';
+    const minutes = planSeconds(plan) / 60;
+    const top = el('span', 'top');
+    top.append(el('span', '', plan.name), el('i', '', `${minutes} min`));
+    b.append(top, el('small', '', plan.about));
+    b.setAttribute('aria-label', `Start ${plan.name}, ${minutes} minutes: ${plan.about}`);
     b.addEventListener('click', () => { buzz(); $('plan-sheet').close(); startPlan(plan); });
     return b;
   }));
   $('plan-sheet').showModal();
 });
-$('plan-sheet').addEventListener('click', (e) => { if (e.target === $('plan-sheet')) $('plan-sheet').close(); }); // tap backdrop
 
-document.querySelectorAll('.preset').forEach((b) => {
+each('.preset', (b) => {
   let timer = null, long = false;
   b.addEventListener('pointerdown', () => {
     long = false;
     timer = setTimeout(() => { long = true; navigator.vibrate?.(30); openEditor(+b.dataset.i); }, 550);
   });
-  const cancel = () => clearTimeout(timer);
-  b.addEventListener('pointerup', cancel);
-  b.addEventListener('pointerleave', cancel);
-  b.addEventListener('pointercancel', cancel);
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(type, () => clearTimeout(timer));
   b.addEventListener('contextmenu', (e) => e.preventDefault());
   b.addEventListener('click', () => { if (!long) goPreset(presets[+b.dataset.i]); });
 });
 
 let editIndex = 0, editValue = 0;
+function setEdit(v) { editValue = v; $('e-val').textContent = fmtSpeed(v); }
 function openEditor(i) {
-  editIndex = i; editValue = presets[i];
+  editIndex = i; setEdit(presets[i]);
   $('e-num').textContent = i + 1;
-  $('e-val').textContent = fmtSpeed(editValue);
   $('e-unit').textContent = speedLabel(unit);
   $('sheet').showModal();
 }
-const nudgeEdit = (d) => {
-  buzz();
-  editValue = stepSpeed(editValue, d, unit, tm.range);
-  $('e-val').textContent = fmtSpeed(editValue);
-};
-$('e-up').addEventListener('click', () => nudgeEdit(+1));
-$('e-down').addEventListener('click', () => nudgeEdit(-1));
-$('e-reset').addEventListener('click', () => { editValue = DEFAULT_PRESETS[editIndex]; $('e-val').textContent = fmtSpeed(editValue); });
+tap('e-up', () => setEdit(stepSpeed(editValue, +1, unit, tm.range)));
+tap('e-down', () => setEdit(stepSpeed(editValue, -1, unit, tm.range)));
+click('e-reset', () => setEdit(DEFAULT_PRESETS[editIndex]));
 $('sheet').addEventListener('close', () => {
   if ($('sheet').returnValue !== 'save') return;
-  presets[editIndex] = editValue; savePresets();
+  presets[editIndex] = editValue;
+  localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
   log.add('preset.saved', { slot: editIndex + 1 });
   render();
 });
-$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); }); // tap backdrop
 
 // ---------- theme ----------
 const THEME_KEY = 'openpad.theme';
 function applyTheme(t) {
   if (t === 'oled' || t === 'navy') document.documentElement.dataset.theme = t;
   else { delete document.documentElement.dataset.theme; t = 'auto'; }
-  document.querySelectorAll('#theme-row [data-theme]').forEach((b) => b.classList.toggle('sel', b.dataset.theme === t));
+  showPick('theme-row', 'theme', t);
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   document.querySelector('meta[name="theme-color"]').content = bg || '#000000';
 }
-document.querySelectorAll('#theme-row [data-theme]').forEach((b) => b.addEventListener('click', () => {
-  localStorage.setItem(THEME_KEY, b.dataset.theme); applyTheme(b.dataset.theme);
-}));
-function applyUnits(u) {
-  unit = u === 'kmh' ? 'kmh' : 'mph';
-  document.querySelectorAll('#unit-row [data-unit]').forEach((b) => b.classList.toggle('sel', b.dataset.unit === unit));
-}
-document.querySelectorAll('#unit-row [data-unit]').forEach((b) => b.addEventListener('click', () => {
-  localStorage.setItem('openpad.units', b.dataset.unit); applyUnits(b.dataset.unit); render(); renderSettings();
-}));
-applyUnits(unit);
+onPick('theme-row', 'theme', (t) => { localStorage.setItem(THEME_KEY, t); applyTheme(t); });
+onPick('unit-row', 'unit', (u) => { localStorage.setItem('openpad.units', u); unit = u; render(); renderSettings(); });
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(localStorage.getItem(THEME_KEY)));
 applyTheme(localStorage.getItem(THEME_KEY));
 
@@ -549,10 +537,7 @@ tm.addEventListener('state', ({ detail: { state } }) => {
     if (ui.view === 'connect') show('walk');
   } else if (state === 'disconnected') {
     if (ui.speed > 0 && tm.wanted) {
-      $('banner-title').textContent = 'Connection lost';
-      $('banner-text').textContent = 'The belt may still be moving. Use the remote or the treadmill’s button to stop it.';
-      $('banner-sub').hidden = false;
-      $('banner').hidden = false;
+      showBanner('Connection lost', 'The belt may still be moving. Use the remote or the treadmill’s button to stop it.', true);
     }
     if (!tm.wanted && ui.view === 'walk') show('connect');
   }
@@ -604,32 +589,27 @@ function renderFine() {
     $('fine-hint').textContent = `Each press of the treadmill's remote changes speed by ${big}, as set in its firmware. Smaller steps aren't offered: this treadmill puts its own step back when OpenPad changes it.`;
     return;
   }
-  document.querySelectorAll('#fine-row [data-fine]').forEach((b) => {
-    const on = b.dataset.fine === '1';
-    b.textContent = on ? `Fine · ${small}` : `Normal · ${big}`;
-    b.classList.toggle('sel', on === fineRemote);
-  });
+  each('#fine-row [data-fine]', (b) => (b.textContent = b.dataset.fine === '1' ? `Fine · ${small}` : `Normal · ${big}`));
+  showPick('fine-row', 'fine', fineRemote ? 1 : 0);
   $('fine-hint').textContent = fineRemote
     ? `Each press of the treadmill's remote changes speed by ${small} while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by ${big}, your treadmill doesn't report them and this can't work.`
     : `Each press of the treadmill's remote changes speed by ${big}, as set in its firmware. Fine turns each press into ${small} while OpenPad is connected.`;
 }
-document.querySelectorAll('#fine-row [data-fine]').forEach((b) => b.addEventListener('click', () => {
-  fineRemote = b.dataset.fine === '1';
-  localStorage.setItem('openpad.fineRemote', fineRemote ? '1' : '0');
+onPick('fine-row', 'fine', (v) => {
+  fineRemote = v === '1';
+  localStorage.setItem('openpad.fineRemote', v);
   log.add('remote.fine.setting', { on: fineRemote });
   renderFine();
-}));
+});
 
 // ---------- controls ----------
-$('b-connect').addEventListener('click', async () => {
-  buzz();
+tap('b-connect', async () => {
   try { await tm.pick(); } catch (e) {
     if (e.name !== 'NotFoundError') toast(e.message.length < 80 ? e.message : "Couldn't connect");
   }
 });
 
-$('b-main').addEventListener('click', async () => {
-  buzz();
+tap('b-main', async () => {
   if (running()) return emergencyStop();
   stopHoldUntil = 0;
   ui.startedAt = Date.now();
@@ -643,13 +623,10 @@ $('b-main').addEventListener('click', async () => {
   }
 });
 
-function nudge(dir) {
-  buzz();
-  setTarget(stepSpeed(ui.target ?? (ui.speed || range().min), dir, unit, tm.range));
-}
-$('b-up').addEventListener('click', () => nudge(+1));
-$('b-down').addEventListener('click', () => nudge(-1));
-$('b-banner').addEventListener('click', () => ($('banner').hidden = true));
+const nudge = (dir) => setTarget(stepSpeed(ui.target ?? (ui.speed || range().min), dir, unit, tm.range));
+tap('b-up', () => nudge(+1));
+tap('b-down', () => nudge(-1));
+click('b-banner', () => ($('banner').hidden = true));
 
 // ---------- history ----------
 async function renderHistory() {
@@ -660,17 +637,12 @@ async function renderHistory() {
   $('t-week').textContent = fmt(totals(sessions, startOfWeek(Date.now())));
   $('empty').hidden = sessions.length > 0;
   $('b-csv').disabled = !sessions.length;
-  const list = $('list');
-  list.replaceChildren(...sessions.map((s) => {
-    const li = document.createElement('li');
-    const when = document.createElement('div');
-    when.className = 'when';
-    when.textContent = new Date(s.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const sub = document.createElement('small');
-    sub.textContent = `${fmtDist(s.distance)} ${distLabel(unit)} · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed)} ${speedLabel(unit)} avg${s.steps != null ? ` · ${s.steps.toLocaleString()} steps` : ''}${s.energy != null ? ` · ${s.energy} kcal` : ''}`;
-    when.append(sub);
-    const del = document.createElement('button');
-    del.className = 'del'; del.textContent = '✕'; del.setAttribute('aria-label', 'Delete walk');
+  $('list').replaceChildren(...sessions.map((s) => {
+    const li = el('li');
+    const when = el('div', 'when', new Date(s.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+    when.append(el('small', '', `${fmtDist(s.distance)} ${distLabel(unit)} · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed)} ${speedLabel(unit)} avg${s.steps != null ? ` · ${s.steps.toLocaleString()} steps` : ''}${s.energy != null ? ` · ${s.energy} kcal` : ''}`));
+    const del = el('button', 'del', '✕');
+    del.setAttribute('aria-label', 'Delete walk');
     del.addEventListener('click', async () => {
       if (!confirm('Delete this walk?')) return;
       await store.remove(s.start); renderHistory();
@@ -687,10 +659,11 @@ function download(name, text, type) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$('b-csv').addEventListener('click', async () => download(`openpad-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(await store.all()), 'text/csv'));
+click('b-csv', async () => download(`openpad-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(await store.all()), 'text/csv'));
 
 // ---------- settings ----------
 function renderSettings() {
+  showPick('unit-row', 'unit', unit);
   $('ver').textContent = VERSION;
   renderFine();
   $('b-listen').textContent = tm.listenPrivate ? 'Listening to private channel: ON' : 'Listen to private channel: OFF';
@@ -702,19 +675,19 @@ function renderSettings() {
     : 'Not connected.';
   $('b-disconnect').disabled = tm.state === 'disconnected' && !tm.wanted;
 }
-$('b-log-copy').addEventListener('click', async () => {
+click('b-log-copy', async () => {
   try { await navigator.clipboard.writeText(log.text()); toast('Log copied'); } catch { toast("Couldn't copy"); }
 });
-$('b-log-dl').addEventListener('click', () => download('openpad-log.txt', log.text(), 'text/plain'));
-$('b-log-clear').addEventListener('click', () => { log.clear(); renderSettings(); });
-$('b-listen').addEventListener('click', () => {
+click('b-log-dl', () => download('openpad-log.txt', log.text(), 'text/plain'));
+click('b-log-clear', () => { log.clear(); renderSettings(); });
+click('b-listen', () => {
   tm.listenPrivate = !tm.listenPrivate;
   localStorage.setItem('openpad.listenPrivate', tm.listenPrivate ? '1' : '0');
   log.add('ks.listen', { on: tm.listenPrivate });
   renderSettings();
   toast(tm.listenPrivate ? 'On: reconnect to start listening' : 'Off');
 });
-$('b-disconnect').addEventListener('click', () => {
+click('b-disconnect', () => {
   if (running() && !confirm('The belt is moving. Disconnect anyway?')) return;
   tm.disconnect(); renderSettings();
 });

@@ -1,6 +1,6 @@
 // Display units. The treadmill always speaks km/h (FTMS), so speeds are
 // stored and sent in km/h and only converted for display.
-import { clampSpeed } from './parse.js';
+import { clampSpeed, DEFAULT_RANGE } from './parse.js';
 
 export const KM_PER_MI = 1.609344;
 
@@ -16,7 +16,7 @@ export const distLabel = (unit) => (unit === 'mph' ? 'mi' : 'km');
  * taps never get stuck on a rounding boundary.
  */
 export function stepSpeed(kmh, dir, unit, range) {
-  const r = range || { min: 0.5, max: 6, step: 0.1 };
+  const r = range || DEFAULT_RANGE;
   if (unit !== 'mph') return clampSpeed(kmh + dir * r.step, r);
   const shown = Math.round(speedIn(kmh, 'mph') * 10) / 10;
   let next = clampSpeed(fromSpeed(shown + dir * 0.1, 'mph'), r);
