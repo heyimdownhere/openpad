@@ -1,11 +1,7 @@
-// Turns the stream of treadmill readings into walking sessions.
-// Pure logic with an injectable clock. Mirrors web/js/session.js.
-//
-// A session starts when the belt moves and ends after it has been stopped
-// for `grace` ms (short pauses don't split a walk). Treadmill counters
-// (distance, energy, steps) may reset mid-walk; Counter handles that.
-// A paused walk can be held: it then never saves on its own, and starting
-// the belt again carries on the same walk.
+// Turns treadmill readings into walks. A walk starts when the belt moves and ends once it has
+// been stopped for `grace` ms. A paused walk can be held: it then waits, and starting the belt
+// carries on the same walk. Treadmill counters may reset mid-walk; Counter handles that.
+// Mirrors web/js/session.js.
 package app.openpad.session
 
 import app.openpad.ftms.round2
@@ -137,9 +133,8 @@ class SessionTracker(
     }
 
     /**
-     * Bring back a walk from [snapshot]. It comes back paused (the app was closed, so the belt's
-     * speed since is unknown): a held walk keeps waiting, any other saves itself `grace` after
-     * the belt last moved. Returns false (and changes nothing) if the text is unreadable.
+     * Bring back a walk from [snapshot], paused, since the belt's speed meanwhile is unknown. Unless
+     * it was held it saves itself `grace` after the belt last moved. False if the text is unreadable.
      */
     @Synchronized
     fun restore(text: String): Boolean {

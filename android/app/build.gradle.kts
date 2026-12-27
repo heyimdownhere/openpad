@@ -7,11 +7,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Signing: every app has its own release AND debug key (see the design repo's
-// publishing rules). Both come from keystore.properties in android/ (local,
-// gitignored; the keys live in ~/.android-keys, encrypted backups in
-// tower-configs). Builds that make an APK refuse to run without the key they
-// need: never the shared Android debug key.
+// Signing keys come from android/keystore.properties (gitignored, see docs/android.md). Builds that
+// make an APK refuse to run without the key they need, and never use the shared Android debug key.
 val keys: Properties? = rootProject.file("keystore.properties").takeIf { it.exists() }
     ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
 val hasRelease = keys?.getProperty("storeFile") != null

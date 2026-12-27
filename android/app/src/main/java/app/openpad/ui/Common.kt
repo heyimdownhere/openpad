@@ -107,11 +107,7 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit
     }
 }
 
-/**
- * + / − speed steps: light accent tint with a 2 dp accent edge (design repo, option C).
- * Lights up solid accent while pressed. Disabled keeps a faint outline instead of
- * fading away, so the buttons stay findable.
- */
+/** + / − speed steps. Disabled, they keep a faint outline instead of fading away, so they stay findable. */
 @Composable
 fun StepButton(
     text: String,

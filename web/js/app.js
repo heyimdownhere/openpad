@@ -357,11 +357,7 @@ const walkNow = () => {
   const s = tracker.summary();
   return { distance: s?.distance ?? 0, steps: s?.steps ?? null, seconds: s?.seconds ?? 0, stepsToday: 0 };
 };
-/**
- * Watch goal on this walk. A moving belt keeps its speed; a stopped one starts at preset i,
- * because the user just pressed Start. The same things that end a plan end a goal, and from
- * then on nothing here touches the belt.
- */
+/** Watch goal on this walk. A moving belt keeps its speed; a stopped one starts at preset i: the user just pressed Start. */
 function startGoal(goal, i) {
   if (!canBegin()) return;
   endPlan('goal');

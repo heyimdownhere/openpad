@@ -15,10 +15,7 @@ class GattQueue(private val timeoutMs: Long = 2000) {
     private val mutex = Mutex()
     @Volatile private var op: CompletableDeferred<ByteArray?>? = null
 
-    /**
-     * Run one operation. [start] issues it and returns whether Android accepted
-     * it; the matching callback must call [complete]. Busy rejections are retried briefly.
-     */
+    /** Run one operation. [start] issues it and says if Android accepted it (retried briefly); its callback calls [complete]. */
     suspend fun run(start: () -> Boolean): ByteArray? = mutex.withLock {
         val d = CompletableDeferred<ByteArray?>()
         op = d

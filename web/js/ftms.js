@@ -5,9 +5,7 @@ import { RemoteWatch } from './remote.js';
 
 const CMD_TIMEOUT = 3000;
 
-// KingSmith's extra GATT services on the C2S (from the phone's GATT cache).
-// Listen-only debug use: the web app never writes to them.
-// See docs/private-channel.md.
+// KingSmith's extra services, for listen-only debugging. See docs/private-channel.md.
 export const KS = {
   service: '24e2521c-f63b-48ed-85be-c5330a00fdf7',  // "FTMS supplement"
   notify: '24e2521c-f63b-48ed-85be-c5330b00fdf7',   // replies + events (notify)
@@ -119,10 +117,7 @@ export class Treadmill extends EventTarget {
     }
   }
 
-  /**
-   * Debug: passively record what the treadmill sends on KingSmith's private
-   * channel, plus device info. Reads and subscribes only, never writes.
-   */
+  /** Debug: read device info and record what KingSmith's extra services send. Never writes to them. */
   async startPrivateListen(server) {
     const dec = new TextDecoder();
     const info = await server.getPrimaryService(DEVICE_INFO.service).catch(() => null);
@@ -200,11 +195,7 @@ export class Treadmill extends EventTarget {
     this.pending = null;
   }
 
-  /**
-   * Send a control-point command and wait for its response. Commands are
-   * serialized, except `urgent` ones (STOP), which cancel whatever is waiting
-   * and go out immediately.
-   */
+  /** Send a control-point command and wait for its response, one at a time. urgent (STOP) drops what's waiting and goes at once. */
   command(bytes, { urgent = false } = {}) {
     if (urgent) {
       this.gen++;
@@ -239,11 +230,9 @@ export class Treadmill extends EventTarget {
   start() { return this.command(cmd.start()); }
 
   /**
-   * Stop the belt, trying every way FTMS allows until one is accepted.
-   * The C2S always refuses stop (08 01) with "not permitted", even with
-   * control, but accepts pause (08 02) and the belt halts. So pause goes
-   * first; the others remain as fallbacks for other firmware.
-   * Resolves with the method that worked; rejects only if all failed.
+   * Stop the belt, trying every way FTMS allows until one is accepted. The C2S always refuses
+   * stop (08 01), even with control, but halts on pause (08 02), so pause goes first; the rest
+   * are for other firmware. Resolves with the method that worked; rejects only if all failed.
    */
   async stop() {
     const attempts = [

@@ -1,8 +1,6 @@
-// Local troubleshooting log. Records device/protocol events only.
-// Never stores personal details: event names are restricted to a fixed
-// shape, values must be numbers/booleans/short strings, and strings are
-// scrubbed of Bluetooth addresses, emails and long free text.
-// Timestamps are seconds since app start, not wall-clock dates.
+// Local troubleshooting log: device and protocol events, never personal details. Values must be
+// numbers, booleans or short strings, scrubbed of Bluetooth addresses, emails and long digit runs.
+// Times are seconds since the page opened, not dates.
 
 const MAX_ENTRIES = 500;
 const MAX_STR = 120;

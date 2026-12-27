@@ -2,9 +2,8 @@
 package app.openpad
 
 /**
- * The first press of a burst is sent at once, so a single tap responds immediately.
- * A press that follows the previous one within [gapMs] waits [gapMs] instead (and a
- * newer press replaces it), so a quick run of taps sends only where it ends.
+ * The first press goes out at once. One within [gapMs] of the last waits [gapMs], and a newer
+ * press replaces it, so a quick run of taps sends only where it ends.
  */
 class PressPacer(private val gapMs: Long = 250, private val now: () -> Long = System::currentTimeMillis) {
     private var lastAt: Long? = null

@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class Found(val address: String, val name: String, val rssi: Int, val ftms: Boolean)
+data class Found(val address: String, val name: String, val rssi: Int)
 
 class Scanner(context: Context, private val log: AppLog) {
     private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -46,7 +46,7 @@ class Scanner(context: Context, private val log: AppLog) {
         val name = r.scanRecord?.deviceName ?: r.device.name ?: ""
         val ftms = r.scanRecord?.serviceUuids?.contains(ParcelUuid(Uuids.FTMS)) == true
         if (!ftms && !name.startsWith("KS-")) return
-        val f = Found(r.device.address, name.ifEmpty { "Treadmill" }, r.rssi, ftms)
+        val f = Found(r.device.address, name.ifEmpty { "Treadmill" }, r.rssi)
         val list = _found.value.filter { it.address != f.address } + f
         if (list.size != _found.value.size) log.add("scan.found", "name" to f.name, "ftms" to ftms)
         _found.value = list.sortedByDescending { it.rssi }

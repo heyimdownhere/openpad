@@ -1,19 +1,14 @@
-// A goal for one walk: walk a distance, or walk until today's step goal is
-// reached. At the goal the belt stops, or OpenPad only tells you.
-// A goal never sets a speed: it only watches the walk.
-// Pure logic: app.js ticks it. Mirrors android/.../session/Goal.kt.
-// (The web app has no daily step goal, so its screen only offers distance.)
+// A goal for one walk: a distance, or a daily step goal (tested, but this app only offers distance).
+// It only watches the walk and never sets a speed; app.js ticks it. Mirrors android/.../session/Goal.kt.
 import { KM_PER_MI } from './units.js';
 
 /** Walking this long without a step count means the treadmill doesn't send one. */
 const NO_STEPS_AFTER_S = 30;
 
 /**
- * Watches one goal: { kind: 'distance' | 'steps', amount, stop }. amount is metres
- * for the whole walk, or steps for the whole day. The walk so far is
- * { distance, steps, seconds, stepsToday }; steps is null while the treadmill
- * hasn't reported any. tick() says when it's reached; anything else (STOP, − / +,
- * the rail, a preset, a remote press, link loss) ends it with end().
+ * Watches one goal, { kind: 'distance' | 'steps', amount (metres or steps), stop }. The walk so far is
+ * { distance, steps (null until the treadmill reports some), seconds, stepsToday }. tick() says when
+ * it's reached; anything that takes back control calls end().
  */
 export class GoalRunner {
   goal = null;

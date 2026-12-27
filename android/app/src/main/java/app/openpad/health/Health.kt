@@ -1,8 +1,5 @@
-// Health Connect: Android's on-device health store (built in since Android 14).
-// OpenPad writes each saved walk out (session + steps + distance + calories) and,
-// when the user picks "On", reads today's total steps back in. Nothing here
-// touches the network; Health Connect itself keeps the data on the phone.
-// The log records only that a sync happened, never step counts or other values.
+// Health Connect, Android's on-device health store. OpenPad writes each saved walk and, when the
+// user picks "On", reads today's steps. The log says only that a sync happened, never values.
 package app.openpad.health
 
 import android.content.Context
@@ -90,11 +87,7 @@ class Health(private val ctx: Context, private val log: AppLog) {
     suspend fun granted(): Set<String> =
         if (available) client.permissionController.getGrantedPermissions() else emptySet()
 
-    /**
-     * Write one walk. Safe to repeat: records are keyed by the walk's start time.
-     * With your weight ([kg]), calories are worked out from it (total and active);
-     * otherwise the treadmill's own total is used.
-     */
+    /** Write one walk; repeats update it. With your weight ([kg]) the calories come from that, else from the treadmill. */
     suspend fun write(s: Session, kg: Double? = null) {
         val calc = walkKcal(s.distance, s.seconds, kg)
         val w = walkRecords(s).let { r -> calc?.let { r.copy(kcal = it.total) } ?: r }
@@ -124,10 +117,7 @@ class Health(private val ctx: Context, private val log: AppLog) {
         log.add("hc.delete")
     }
 
-    /**
-     * Today's total steps from every app and device (Health Connect removes
-     * overlaps between sources by the user's priority list), or null.
-     */
+    /** Steps since [start] from every app and device (Health Connect removes overlaps), or null. */
     suspend fun stepsSince(start: Instant): Long? {
         val r = client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, Instant.now())))
         return r[StepsRecord.COUNT_TOTAL]

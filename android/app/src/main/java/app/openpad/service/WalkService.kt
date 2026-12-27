@@ -154,9 +154,8 @@ class WalkService : Service() {
     private val disconnectAction by lazy { action("Disconnect", ACTION_DISCONNECT, 4) }
 
     /**
-     * What the walk notification shows. [key] holds what must show at once (speed, state,
-     * controls); [text] (distance, steps) may lag up to 10 s.
-     * [startedAt] is set while the walk time is running: the notification then counts it up itself.
+     * What the walk notification shows. [key] must show at once, [text] may lag up to 10 s.
+     * [startedAt] is set while walking: the notification counts the time up from it by itself.
      */
     private data class Content(val key: Key, val text: String, val startedAt: Long?)
     private data class Key(val title: String, val controls: Boolean, val timing: Boolean)

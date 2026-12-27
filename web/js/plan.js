@@ -1,7 +1,5 @@
-// Hands-free walks: a few built-in speed plans that OpenPad runs itself (the
-// C2S has no auto mode). Each part of a plan walks at one of your three
-// presets (easy / steady / brisk), so plans follow your own speeds.
-// Pure logic: app.js ticks it. Mirrors android/.../session/Plan.kt.
+// Hands-free walks: built-in speed plans that OpenPad runs itself, since the C2S has no auto mode.
+// Each part walks at one of your presets. app.js ticks it. Mirrors android/.../session/Plan.kt.
 
 export const PART_NAMES = ['Easy', 'Steady', 'Brisk'];
 
@@ -33,9 +31,8 @@ export function planAt(plan, elapsed) {
 }
 
 /**
- * Runs one plan against a clock (ms). tick() says when the speed should change
- * ({ next: pos }) or the plan has finished ({ done: true }); anything else
- * (STOP, − / +, the rail, a preset, a remote press, link loss) ends it with end().
+ * Runs one plan against a clock (ms). tick() returns { next: pos } when the speed changes and
+ * { done: true } at the end; anything that takes back control calls end().
  */
 export class PlanRunner {
   plan = null;

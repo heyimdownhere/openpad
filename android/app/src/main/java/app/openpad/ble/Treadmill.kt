@@ -1,6 +1,5 @@
-// Bluetooth LE connection to an FTMS treadmill (the WalkingPad C2S).
-// Mirrors web/js/ftms.js, plus native-only reliability: GATT op queue,
-// auto-reconnect with backoff, and a lock-screen STOP via the service.
+// Bluetooth LE connection to an FTMS treadmill (the WalkingPad C2S), with auto-reconnect.
+// Mirrors web/js/ftms.js.
 @file:SuppressLint("MissingPermission") // callers check BLUETOOTH_CONNECT first
 
 package app.openpad.ble
@@ -268,10 +267,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         }
     }
 
-    /**
-     * Debug: read device info and subscribe to KingSmith's extra services.
-     * Reads and subscribes only; never writes to them.
-     */
+    /** Debug: read device info and subscribe to KingSmith's extra services. Never writes to them. */
     private suspend fun startPrivateListen(g: BluetoothGatt) {
         g.getService(Uuids.DEVICE_INFO)?.let { s ->
             for ((field, u) in Uuids.DEVICE_INFO_FIELDS) {
@@ -326,9 +322,8 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     suspend fun stop(): String = cp.stop()
 
     // ---------------- Demo mode ----------------
-    // A simulated C2S, driven through the same ControlPoint code as the real
-    // one. It answers like the real treadmill: 1.6–6.4 km/h, stop (08 01)
-    // refused, pause (08 02) accepted, belt ramps instead of jumping.
+    // A simulated C2S behind the same ControlPoint code. Like the real one it does 1.6–6.4 km/h,
+    // refuses stop (08 01) and accepts pause (08 02), and the belt ramps instead of jumping.
 
     @Volatile var demo = false
         private set

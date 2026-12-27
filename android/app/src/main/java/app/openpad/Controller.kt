@@ -182,9 +182,8 @@ class Controller(private val app: Application) {
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
     /**
-     * The walk in progress is kept here (every few seconds, and at once when it starts, stops,
-     * is held or ends) so a crash, an update or Android closing the app can't lose it.
-     * The file name dates from when only held walks were kept.
+     * The walk in progress, so a crash, an update or Android closing the app can't lose it.
+     * (The name is from when only held walks were kept.)
      */
     private val walkFile = File(app.filesDir, "held-walk.txt")
     private var walkSaved = false
@@ -252,10 +251,7 @@ class Controller(private val app: Application) {
     /** Today's steps from Health Connect, when sync is On and they were read today. */
     private fun healthToday() = healthSteps?.takeIf { prefs.healthSync == HealthSync.BOTH && healthStepsDay == startOfDay(now()) }
 
-    /**
-     * An active walk isn't saved yet, so add its steps on top. With Health Connect
-     * "On", today's total comes from it (phone, watch and saved walks).
-     */
+    /** The walk in progress isn't in either total yet, so its steps go on top. */
     private fun stepsToday(active: Session?): Int =
         (healthToday()?.toInt() ?: totals(_history.value, startOfDay(now())).steps) + (active?.steps ?: 0)
 
@@ -590,8 +586,7 @@ class Controller(private val app: Application) {
     // ---------- a goal for this walk ----------
     /**
      * Watch [g] on this walk. A moving belt keeps its speed; a stopped one starts at preset
-     * [preset], because the user just pressed Start. The same things that end a plan end a goal,
-     * and from then on nothing here touches the belt.
+     * [preset], because the user just pressed Start.
      */
     fun startGoal(g: Goal, preset: Int) {
         if (!canBegin()) return
@@ -690,11 +685,9 @@ class Controller(private val app: Application) {
     }
 
     /**
-     * Send every saved walk to Health Connect. Repeats are harmless (records are keyed by start time).
-     * With a weight, past walks' calories are worked out again from it first, in OpenPad's own history
-     * too, so the history and Health Connect agree.
-     * Walks from a CSV stay out: their start time isn't exact, so a walk Health Connect
-     * already has would be sent under a new key and counted twice.
+     * Send every saved walk to Health Connect, with calories redone from your weight if it's known.
+     * Repeats are harmless: records are keyed by start time. That's also why walks from a CSV stay
+     * out: their start isn't exact, so one that's already there would count twice.
      */
     fun syncAllWalks() {
         if (prefs.healthSync == HealthSync.OFF) return

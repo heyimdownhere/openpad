@@ -1,18 +1,11 @@
-// Tells speed changes made on the treadmill itself (the physical remote) apart
-// from OpenPad's own, and logs them. Pure: no Android types, so it runs in
-// plain JVM unit tests. Mirrors web/js/remote.js.
+// Tells speed changes made with the treadmill's own remote apart from OpenPad's. Speeds in km/h.
+// No Android types, so it's unit-tested on the JVM. Mirrors web/js/remote.js.
 //
-// Two ways a remote press can show up, and both are watched because the C2S
-// hasn't been seen doing either yet:
-//  1. Fitness Machine Status "target speed changed" (0x2ADA 05 lo hi) with a
-//     value OpenPad didn't send: logged as src=status. Exact and immediate.
-//  2. Treadmill Data speed moving away from OpenPad's target while OpenPad
-//     sent nothing: logged as src=data. Only ever logged, never acted on, so a
-//     remote STOP or a slow belt can't trigger anything.
-// With "fine remote steps" on, a status-path press is turned into one small
-// step (0.1 mph or 0.1 km/h) from the previous target: see fineStep.
-// Speeds are km/h, as the treadmill sends them. The log gets device events
-// only: direction, speeds and counts, never anything personal.
+// A press shows up in one of two ways:
+//  1. A "target speed changed" status event (05 lo hi) with a value OpenPad didn't send
+//     (src=status). The C2S sends one at once for every press.
+//  2. The belt leaving OpenPad's target while OpenPad sent nothing (src=data). Only logged,
+//     never acted on, so a remote STOP or a slow belt can't trigger anything.
 package app.openpad.ble
 
 import app.openpad.ftms.SpeedRange
@@ -121,13 +114,9 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
     }
 
     /**
-     * Fine remote steps: the speed to send instead of [p]'s big step, i.e. one
-     * small step (0.1 [unit]) from the previous target in the same direction.
-     * Null when there's nothing to fix: unknown previous target, a step that is
-     * already small, or more than [MAX_FIXES] fixes in [FIX_WINDOW_MS] (then it
-     * stays off until [reset], so it can never fight the treadmill for long).
-     * The caller sends the result through the normal set-speed path, so its
-     * echo is recognised as OpenPad's own.
+     * Fine remote steps: the speed to send instead of [p]'s big step, 0.1 [unit] from the old target.
+     * Null when there's nothing to fix (old target unknown, step already small), or after [MAX_FIXES]
+     * fixes in [FIX_WINDOW_MS]: then it stays off until [reset], so it can't fight the treadmill.
      */
     fun fineStep(p: Press, unit: SpeedUnit, range: SpeedRange?): Double? {
         val from = p.from ?: return null

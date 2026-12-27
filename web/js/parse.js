@@ -1,6 +1,5 @@
-// FTMS (Bluetooth Fitness Machine Service) encode/decode.
-// Pure functions: no Bluetooth or DOM access, so they run under Node tests.
-// All multi-byte values are little-endian. See docs/how-it-works.md §4.
+// FTMS (Bluetooth Fitness Machine Service) encode/decode, little-endian. Pure functions, tested in Node.
+// See docs/how-it-works.md.
 
 export const UUID = {
   service: 0x1826,

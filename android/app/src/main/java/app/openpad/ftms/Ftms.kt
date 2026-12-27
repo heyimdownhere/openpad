@@ -1,6 +1,5 @@
-// FTMS (Bluetooth Fitness Machine Service) encode/decode.
-// Pure Kotlin: no Android types, so it runs in plain JVM unit tests.
-// All multi-byte values are little-endian. Mirrors web/js/parse.js.
+// FTMS (Bluetooth Fitness Machine Service) encode/decode, little-endian. No Android types, so
+// it's unit-tested on the JVM. Mirrors web/js/parse.js.
 package app.openpad.ftms
 
 import java.util.UUID
@@ -187,14 +186,9 @@ object Cmd {
 }
 
 /**
- * KingSmith "FTMS supplement" commands, recovered from KS Fit 6.6.5
- * (see docs/private-channel.md). Written to KS_WRITE, replies on KS_NOTIFY.
- * Frame: [group, 0x00, length, payload..., checksum], checksum = sum & 0xFF.
- * Groups: 0x71 system, 0x72 properties, 0x73 events, 0x74 OTA, 0x75 actions.
- *
- * OpenPad builds property READS and the unlock handshake. Set, OTA and
- * action commands are intentionally not implemented (switching to auto mode
- * would be a set: see the ksfit repo's docs/auto-mode.md).
+ * KingSmith "FTMS supplement" frames, written to KS_WRITE and answered on KS_NOTIFY (see
+ * docs/private-channel.md): [group, 0x00, length, payload..., sum of all bytes & 0xFF].
+ * Only property READS and the unlock handshake. Set, OTA and action commands are left out on purpose.
  */
 object Supplement {
     const val SYSTEM = 0x71
@@ -217,11 +211,7 @@ object Supplement {
     /** One property from a read reply: errCode 0 = OK, anything else = the treadmill refused. */
     data class Prop(val id: Int, val errCode: Int, val value: Int)
 
-    /**
-     * Property [id] from a read reply, or null. Layout from KS Fit's
-     * `_parseProperties`: [0x72, 0x80 (read reply), len, then len/4 entries of
-     * (id, errCode, lo, hi), checksum]; value = lo | hi << 8.
-     */
+    /** Property [id] from a read reply, or null: [0x72, 0x80, len, then (id, errCode, lo, hi) each, checksum]. */
     fun propertyValue(reply: ByteArray, id: Int): Prop? {
         if (reply.size < 3 || reply.u8(0) != PROPERTY || reply.u8(1) != 0x80) return null
         for (n in 0 until reply.u8(2) / 4) {
@@ -233,9 +223,8 @@ object Supplement {
     }
 
     /**
-     * The unlock handshake KS Fit sends after connecting (`FTMSSupplement.unlockCmd`):
-     * 71 00 05 r k0 k1 k2 k3 cs, where k = (last 4 chars of the BLE name, read
-     * little-endian) + r, sent little-endian. It changes no setting.
+     * The unlock handshake KS Fit sends after connecting; it changes no setting. 71 00 05 r k0 k1 k2 k3 cs,
+     * where k = (last 4 characters of the BLE name, read little-endian) + r, sent little-endian.
      */
     fun unlock(deviceName: String, r: Int): ByteArray {
         require(r in 0..254)

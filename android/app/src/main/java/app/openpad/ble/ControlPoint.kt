@@ -1,6 +1,5 @@
-// FTMS Control Point command layer: send a command, wait for its response.
-// No Android types: the transport is a suspend `write` function, so the
-// STOP logic is unit-tested on the JVM. Mirrors command()/stop() in web/js/ftms.js.
+// FTMS Control Point: send a command, wait for its response. The transport is a suspend `write`
+// function, so STOP is unit-tested on the JVM. Mirrors command()/stop() in web/js/ftms.js.
 package app.openpad.ble
 
 import app.openpad.ftms.Cmd
@@ -29,11 +28,7 @@ class ControlPoint(
     private var pending: Pending? = null
     private var gen = 0
 
-    /**
-     * Send a command and wait for its response. Commands are serialized,
-     * except [urgent] ones (STOP), which cancel whatever is waiting and go
-     * out immediately.
-     */
+    /** Send a command and wait for its response, one at a time. [urgent] (STOP) drops what's waiting and goes at once. */
     suspend fun command(bytes: ByteArray, urgent: Boolean = false): ControlResponse {
         if (urgent) {
             synchronized(lock) {
@@ -94,11 +89,9 @@ class ControlPoint(
     }
 
     /**
-     * Stop the belt, trying every way FTMS allows until one is accepted.
-     * The C2S always refuses stop (08 01) with "not permitted", even with
-     * control, but accepts pause (08 02) and the belt halts. So pause goes
-     * first; the others remain as fallbacks for other firmware.
-     * Returns the method that worked; throws only if all failed.
+     * Stop the belt, trying every way FTMS allows until one is accepted. The C2S always refuses
+     * stop (08 01), even with control, but halts on pause (08 02), so pause goes first; the rest
+     * are for other firmware. Returns the method that worked; throws only if all failed.
      */
     suspend fun stop(): String {
         val attempts = listOf(

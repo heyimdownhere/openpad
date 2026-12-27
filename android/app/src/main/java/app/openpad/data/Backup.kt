@@ -116,10 +116,7 @@ private fun walk(f: List<String>): Session? {
 private const val YEAR_2100 = 4_102_444_800_000L
 private const val BIG = 100_000_000
 
-/**
- * Wide limits on purpose: they catch nonsense, but any walk OpenPad ever saved must pass, even
- * one with a treadmill hiccup or a wrong phone clock. Otherwise it would spoil the whole backup.
- */
+/** Wide on purpose: catches nonsense, but one odd walk (a treadmill hiccup, a wrong clock) mustn't spoil a backup. */
 private fun sane(s: Session) =
     s.start in 0..YEAR_2100 && s.seconds in 0..BIG && s.distance in 0..BIG && (s.energy ?: 0) in 0..BIG && (s.steps ?: 0) in 0..BIG &&
         s.avgSpeed >= 0 && s.avgSpeed.isFinite() && s.maxSpeed >= 0 && s.maxSpeed.isFinite()
@@ -129,10 +126,7 @@ private fun sane(s: Session) =
 private const val CSV_HEADER = "start,duration_s,distance_m,distance_mi,steps,kcal,avg_kmh,max_kmh,avg_mph"
 private val CSV_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
-/**
- * A CSV holds everything about a walk except the seconds of its start time (and the
- * time zone), so its walks are marked [Session.approx].
- */
+/** A CSV has start times only to the minute, so its walks are marked [Session.approx]. */
 private fun readCsv(lines: List<String>, zone: ZoneId): Backup {
     val taken = HashSet<Long>()
     val walks = (1..lines.lastIndex).map { i ->
@@ -152,10 +146,9 @@ private fun readCsv(lines: List<String>, zone: ZoneId): Backup {
 private const val MINUTE = 60_000L
 
 /**
- * The walks of [incoming] that aren't in [have] yet, each once. Exact walks are the same when
- * they started at the same millisecond. A walk from a CSV matches one with the same time,
- * distance and steps that started within a day, a whole number of quarter hours apart: the
- * same minute, or the same minute seen from another time zone or across a clock change.
+ * The walks of [incoming] that aren't in [have] yet. Exact walks are the same if they started at the
+ * same millisecond. A CSV walk matches one with the same time, distance and steps that started within
+ * a day, a whole number of quarter hours apart: the same minute, perhaps in another time zone.
  */
 fun newWalks(have: List<Session>, incoming: List<Session>): List<Session> {
     val starts = have.mapTo(HashSet()) { it.start }

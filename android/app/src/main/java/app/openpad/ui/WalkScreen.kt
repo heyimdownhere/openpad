@@ -1,7 +1,5 @@
-// The walk screen (canvas board H with F's goal strip): today's step goal,
-// big stacked stats on the left, a speed rail with 0.5 mph marks on the
-// right (thumb side), three presets and a huge START/STOP at the bottom.
-// The stats are the user's pick (✎ in the header, or long-press the stats).
+// The walk screen: stats on the left, a speed rail on the right (thumb side), presets and
+// START/STOP at the bottom. ✎ or a long press on the stats changes which ones show.
 package app.openpad.ui
 
 import android.text.format.DateFormat

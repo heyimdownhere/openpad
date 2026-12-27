@@ -1,18 +1,5 @@
-// Tells speed changes made on the treadmill itself (the physical remote) apart
-// from OpenPad's own, and logs them. Pure: no Bluetooth or DOM, unit-tested.
-// Mirrors android/.../ble/RemoteWatch.kt.
-//
-// Two ways a remote press can show up, and both are watched because the C2S
-// hasn't been seen doing either yet:
-//  1. Fitness Machine Status "target speed changed" (0x2ADA 05 lo hi) with a
-//     value OpenPad didn't send: logged as src=status. Exact and immediate.
-//  2. Treadmill Data speed moving away from OpenPad's target while OpenPad
-//     sent nothing: logged as src=data. Only ever logged, never acted on, so a
-//     remote STOP or a slow belt can't trigger anything.
-// With "fine remote steps" on, a status-path press is turned into one small
-// step (0.1 mph or 0.1 km/h) from the previous target: see fineStep.
-// Speeds are km/h, as the treadmill sends them. The log gets device events
-// only: direction, speeds and counts, never anything personal.
+// Tells speed changes made with the treadmill's own remote apart from OpenPad's. Speeds in km/h.
+// Why and how: android/.../ble/RemoteWatch.kt, which this mirrors.
 
 import { stepSpeed } from './units.js';
 
@@ -25,11 +12,7 @@ const MAX_SENT = 8;
 export const MAX_FIXES = 8;
 export const FIX_WINDOW_MS = 10000;
 
-/**
- * Whether Fine remote steps can work on this treadmill. Not on the KingSmith C2S (tested
- * 2026-12-13, firmware V74.02.26): it accepts OpenPad's corrected speed, then 1–3.5 s later
- * puts its own big-step target back and keeps it. Mirrors fineSupported in RemoteWatch.kt.
- */
+/** Not on the C2S: it puts its own step back (docs/how-it-works.md). Mirrors fineSupported in RemoteWatch.kt. */
 export const fineSupported = (name) => !/C2S/i.test(name ?? '');
 
 export class RemoteWatch {
@@ -118,13 +101,9 @@ export class RemoteWatch {
   }
 
   /**
-   * Fine remote steps: the speed to send instead of the press's big step, i.e.
-   * one small step (0.1 mph or km/h) from the previous target in the same
-   * direction. Null when there's nothing to fix: unknown previous target, a
-   * step that is already small, or more than MAX_FIXES fixes in FIX_WINDOW_MS
-   * (then it stays off until reset(), so it can never fight the treadmill for
-   * long). The caller sends the result through tm.setSpeed, so its echo is
-   * recognised as OpenPad's own.
+   * Fine remote steps: the speed to send instead of the press's big step, 0.1 mph or km/h from the old
+   * target. Null when there's nothing to fix, or after MAX_FIXES fixes in FIX_WINDOW_MS: then it stays
+   * off until reset(), so it can't fight the treadmill.
    */
   fineStep({ from, to }, unit, range) {
     if (from == null) return null;
