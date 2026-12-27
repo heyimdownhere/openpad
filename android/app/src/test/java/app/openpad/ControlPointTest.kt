@@ -37,9 +37,11 @@ class ControlPointTest {
     }
 
     @Test fun `all refused - throws so the app can raise the alarm`() = runTest {
-        val (cp, _) = fake(mapOf("08 01" to 0x05, "08 02" to 0x05, "08" to 0x02), this)
+        val (cp, sent) = fake(mapOf("08 01" to 0x05, "08 02" to 0x05, "08" to 0x02), this)
         val r = runCatching { cp.stop() }
         assertTrue(r.exceptionOrNull() is CommandException)
+        assertEquals("not supported", r.exceptionOrNull()?.message)
+        assertEquals(listOf("08 02", "08 01", "00", "08 02", "00", "08 01", "08"), sent)
     }
 
     @Test fun `silent treadmill times out instead of hanging`() = runTest {
