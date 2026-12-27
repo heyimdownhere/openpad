@@ -49,6 +49,8 @@ object Op {
 
 val RESULT_TEXT = mapOf(1 to "ok", 2 to "not supported", 3 to "invalid value", 4 to "failed", 5 to "not permitted")
 
+/** The unsigned byte at [i]. */
+fun ByteArray.u8(i: Int): Int = this[i].toInt() and 0xff
 fun ByteArray.toHex(): String = joinToString(" ") { "%02x".format(it.toInt() and 0xff) }
 fun hex(s: String): ByteArray = s.split(' ').filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
 
@@ -71,7 +73,7 @@ data class TreadmillData(
 
 private class Reader(val b: ByteArray, var i: Int) {
     val left get() = b.size - i
-    fun u8() = b[i++].toInt() and 0xff
+    fun u8() = b.u8(i++)
     fun u16() = u8() or (u8() shl 8)
     fun s16() = u16().toShort().toInt()
     fun u24() = u16() or (u8() shl 16)
@@ -82,8 +84,8 @@ private val SIZE = intArrayOf(2, 2, 3, 4, 4, 1, 1, 5, 1, 1, 2, 2, 4, 3)
 
 fun parseTreadmillData(v: ByteArray): TreadmillData {
     if (v.size < 2) return TreadmillData()
-    val flags = (v[0].toInt() and 0xff) or ((v[1].toInt() and 0xff) shl 8)
-    val r = Reader(v, 2)
+    val r = Reader(v, 0)
+    val flags = r.u16()
     var d = TreadmillData()
     for (bit in 0..13) {
         // Bit 0 is inverted: speed is present when it is 0.
@@ -138,8 +140,8 @@ data class ControlResponse(val opcode: Int, val result: Int) {
 
 /** Control Point indication: [0x80, request opcode, result]. */
 fun parseControlResponse(v: ByteArray): ControlResponse? {
-    if (v.size < 3 || (v[0].toInt() and 0xff) != Op.RESPONSE) return null
-    return ControlResponse(v[1].toInt() and 0xff, v[2].toInt() and 0xff)
+    if (v.size < 3 || v.u8(0) != Op.RESPONSE) return null
+    return ControlResponse(v.u8(1), v.u8(2))
 }
 
 sealed class Status(val type: String) {
@@ -155,7 +157,7 @@ sealed class Status(val type: String) {
 /** Fitness Machine Status (0x2ADA). */
 fun parseStatus(v: ByteArray): Status {
     if (v.isEmpty()) return Status.Unknown(null)
-    return when (val op = v[0].toInt() and 0xff) {
+    return when (val op = v.u8(0)) {
         0x01 -> Status.Reset
         0x02 -> if (v.size > 1 && v[1].toInt() == 2) Status.Paused else Status.Stopped()
         0x03 -> Status.Stopped(safety = true)
@@ -197,25 +199,18 @@ object Cmd {
 object Supplement {
     const val SYSTEM = 0x71
     const val PROPERTY = 0x72
-    const val EVENT = 0x73
 
-    val PROPERTIES = mapOf(
-        1 to "unit", 2 to "autoStop", 3 to "realTimePace", 4 to "motorVersion", 5 to "errCode",
-        6 to "childLock", 7 to "maxLimitSpeed", 8 to "otherSwitch", 9 to "readOnly",
-        10 to "modeStatus", 11 to "maxSpeed", 12 to "zoneTime", 13 to "lightColor",
-    )
+    /** The properties OpenPad may READ. */
+    val READABLE = mapOf(4 to "motorVersion", 5 to "errCode", 9 to "readOnly", 10 to "modeStatus")
 
     fun wrap(vararg body: Int): ByteArray {
         val sum = body.sum() and 0xff
         return (body.toList() + sum).map { it.toByte() }.toByteArray()
     }
 
-    /** Properties OpenPad may READ: motorVersion, errCode, readOnly, modeStatus. */
-    val READABLE = setOf(4, 5, 9, 10)
-
     /** Read one property (op 0x00). Writing (op 0x01) is never built. */
     fun readProperty(id: Int): ByteArray {
-        require(id in READABLE) { "only motorVersion, errCode, readOnly and modeStatus may be read" }
+        require(id in READABLE) { "only ${READABLE.values.joinToString()} may be read" }
         return wrap(PROPERTY, 0x00, 0x01, id)
     }
 
@@ -228,12 +223,11 @@ object Supplement {
      * (id, errCode, lo, hi), checksum]; value = lo | hi << 8.
      */
     fun propertyValue(reply: ByteArray, id: Int): Prop? {
-        val b = reply.map { it.toInt() and 0xff }
-        if (b.size < 3 || b[0] != PROPERTY || b[1] != 0x80) return null
-        for (n in 0 until b[2] / 4) {
+        if (reply.size < 3 || reply.u8(0) != PROPERTY || reply.u8(1) != 0x80) return null
+        for (n in 0 until reply.u8(2) / 4) {
             val i = 3 + 4 * n
-            if (i + 3 >= b.size) break
-            if (b[i] == id) return Prop(id, b[i + 1], b[i + 2] or (b[i + 3] shl 8))
+            if (i + 3 >= reply.size) break
+            if (reply.u8(i) == id) return Prop(id, reply.u8(i + 1), reply.u8(i + 2) or (reply.u8(i + 3) shl 8))
         }
         return null
     }
@@ -254,9 +248,8 @@ object Supplement {
 
     /** Unlock reply (`_parseSystemInfo`): 71 80 00 … = accepted. Null if it isn't an unlock reply. */
     fun unlockAccepted(reply: ByteArray): Boolean? {
-        val b = reply.map { it.toInt() and 0xff }
-        if (b.size < 3 || b[0] != SYSTEM || b[1] != 0x80) return null
-        return b[2] == 0
+        if (reply.size < 3 || reply.u8(0) != SYSTEM || reply.u8(1) != 0x80) return null
+        return reply.u8(2) == 0
     }
 
     data class ModeStatus(val mode: String, val autoSupported: Boolean)

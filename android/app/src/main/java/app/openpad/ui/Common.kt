@@ -6,10 +6,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -85,16 +85,13 @@ fun IconText(glyph: String, label: String, onClick: () -> Unit) {
 @Composable
 fun <T> Choices(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
     val pal = LocalPal.current
-    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((v, label) in options) {
             val sel = v == selected
             PadButton(label, { onPick(v) }, Modifier.weight(1f), bg = if (sel) pal.accent else pal.panel, fg = if (sel) pal.onAccent else pal.text)
         }
     }
 }
-
-@Composable
-fun RowScope.Spacer1() = androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
 
 /**
  * + / − speed steps: light accent tint with a 2 dp accent edge (design repo, option C).

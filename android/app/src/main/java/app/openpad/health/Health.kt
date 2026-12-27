@@ -65,10 +65,12 @@ class Health(private val ctx: Context, private val log: AppLog) {
         (HealthConnectClient.getSdkStatus(ctx) == HealthConnectClient.SDK_AVAILABLE).also { availableNow = it }
 
     companion object {
-        private val TYPES: List<KClass<out Record>> = listOf(
-            ExerciseSessionRecord::class, StepsRecord::class, DistanceRecord::class, TotalCaloriesBurnedRecord::class,
+        /** What a walk is saved as, and the word for it in [recordId]. */
+        private val TYPES: Map<KClass<out Record>, String> = mapOf(
+            ExerciseSessionRecord::class to "session", StepsRecord::class to "steps",
+            DistanceRecord::class to "distance", TotalCaloriesBurnedRecord::class to "kcal",
         )
-        val WRITE: Set<String> = TYPES.map { HealthPermission.getWritePermission(it) }.toSet()
+        val WRITE: Set<String> = TYPES.keys.map { HealthPermission.getWritePermission(it) }.toSet()
         val READ: Set<String> = setOf(HealthPermission.getReadPermission(StepsRecord::class))
 
         /** Optional: your weight for walk calories, and saving the active part of them. */
@@ -117,10 +119,7 @@ class Health(private val ctx: Context, private val log: AppLog) {
 
     /** Remove a walk that was deleted from OpenPad's history. */
     suspend fun delete(start: Long) {
-        for ((type, kind) in listOf(
-            ExerciseSessionRecord::class to "session", StepsRecord::class to "steps",
-            DistanceRecord::class to "distance", TotalCaloriesBurnedRecord::class to "kcal",
-        )) client.deleteRecords(type, emptyList(), listOf(recordId(start, kind)))
+        for ((type, kind) in TYPES) client.deleteRecords(type, emptyList(), listOf(recordId(start, kind)))
         if (WRITE_ACTIVE in granted()) client.deleteRecords(ActiveCaloriesBurnedRecord::class, emptyList(), listOf(recordId(start, "active")))
         log.add("hc.delete")
     }

@@ -8,6 +8,7 @@ import app.openpad.ftms.ControlResponse
 import app.openpad.ftms.Op
 import app.openpad.ftms.parseControlResponse
 import app.openpad.ftms.toHex
+import app.openpad.ftms.u8
 import app.openpad.log.AppLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
@@ -37,8 +38,7 @@ class ControlPoint(
         if (urgent) {
             synchronized(lock) {
                 gen++ // everything still queued is dropped
-                pending?.done?.completeExceptionally(CommandException("superseded"))
-                pending = null
+                failPending("superseded")
             }
             return send(bytes)
         }
@@ -50,7 +50,7 @@ class ControlPoint(
     }
 
     private suspend fun send(bytes: ByteArray): ControlResponse {
-        val opcode = bytes[0].toInt() and 0xff
+        val opcode = bytes.u8(0)
         val me = Pending(opcode, CompletableDeferred())
         synchronized(lock) { pending = me }
         log.add("ftms.tx", "hex" to bytes.toHex(), "action" to Op.name(opcode))
@@ -101,17 +101,17 @@ class ControlPoint(
      * Returns the method that worked; throws only if all failed.
      */
     suspend fun stop(): String {
-        val attempts: List<Pair<String, suspend () -> Unit>> = listOf(
-            "pause" to { command(Cmd.pause(), urgent = true) },
-            "stop" to { command(Cmd.stop(), urgent = true) },
-            "control+pause" to { command(Cmd.requestControl(), urgent = true); command(Cmd.pause(), urgent = true) },
-            "control+stop" to { command(Cmd.requestControl(), urgent = true); command(Cmd.stop(), urgent = true) },
-            "bare-stop" to { command(byteArrayOf(Op.STOP_PAUSE.toByte()), urgent = true) },
+        val attempts = listOf(
+            "pause" to listOf(Cmd.pause()),
+            "stop" to listOf(Cmd.stop()),
+            "control+pause" to listOf(Cmd.requestControl(), Cmd.pause()),
+            "control+stop" to listOf(Cmd.requestControl(), Cmd.stop()),
+            "bare-stop" to listOf(byteArrayOf(Op.STOP_PAUSE.toByte())),
         )
         var last: Exception? = null
-        for ((method, run) in attempts) {
+        for ((method, commands) in attempts) {
             try {
-                run()
+                for (c in commands) command(c, urgent = true)
                 log.add("stop.ok", "method" to method)
                 return method
             } catch (e: CommandException) {
