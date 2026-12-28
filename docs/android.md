@@ -75,12 +75,10 @@ remembered.
 
 Only one plan or goal runs at a time.
 
-### Remote steps
+### The remote
 
-The remote changes speed by 0.5 mph per press, fixed in the treadmill's firmware. On treadmills that
-allow it, Settings → Remote steps → **Fine** makes that 0.1 mph while OpenPad is connected. The C2S puts
-its own step back, so the choice is hidden there.
-[Details](how-it-works.md#the-remote-and-why-there-are-no-finer-steps).
+OpenPad follows the treadmill's remote: a press shows up as the new speed. Each press is 0.5 mph, fixed
+in the treadmill's firmware, and [finer steps can't be made to work](how-it-works.md#the-remote-and-why-there-are-no-finer-steps).
 
 ## History, backup and restore
 

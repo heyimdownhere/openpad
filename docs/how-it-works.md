@@ -149,17 +149,10 @@ didn't send recently, and that isn't on the way to one it did, is a press. It's 
 drifting off OpenPad's target is logged as `remote.press src=data dir=up|down`, and never acted on.
 Each saved walk adds `remote.walk presses=n`.
 
-Settings → Remote steps → **Fine** (off by default) turns a press into 0.1 mph (or 0.1 km/h): OpenPad
-sends the old target plus or minus 0.1 instead, logged as `remote.fine from=… to=…`. The belt starts
-toward the big step before the correction lands. It acts only on `src=status` presses while walking,
-never while starting or stopping or within 5 s of STOP. After 8 fixes in 10 s it pauses itself
-(`remote.fine.paused`) until the belt stops.
-
-**It doesn't work on the C2S**, so it's hidden there and in the demo. Tested on 2026-12-13: the C2S
+**Finer steps don't work on the C2S**, so there's no setting for them. OpenPad used to have one that
+answered each press by sending the old target plus or minus 0.1 mph. Tested on 2026-12-13: the C2S
 accepts the corrected speed (`80 02 01`), then 1–3.5 s later sends its own big-step target again, and
-the belt settles there. It keeps its own target and steps from that, whatever OpenPad sets. OpenPad
-takes that second event for an echo of its own command, because it lies between the old and new speed,
-so it doesn't retry and never fights the treadmill. `fineSupported` decides by the treadmill's name.
+the belt settles there. It keeps its own target and steps from that, whatever OpenPad sets.
 
 ## Connecting
 

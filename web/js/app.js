@@ -6,7 +6,6 @@ import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
 import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
 import { PLANS, PART_NAMES, planSeconds, PlanRunner } from './plan.js';
 import { GoalRunner, goalDistance, DEFAULT_GOAL_M } from './goal.js';
-import { fineSupported } from './remote.js';
 
 const VERSION = '0.2.3';
 const $ = (id) => document.getElementById(id);
@@ -244,10 +243,10 @@ async function emergencyStop() {
   }
 }
 
-// The user's own speed change (rail, keys, − / +, a remote fix): it takes back control from a plan.
-function setTarget(kmh, opts) {
+// The user's own speed change (rail, keys, − / +): it takes back control from a plan.
+function setTarget(kmh) {
   endPlan('manual', true);
-  changeSpeed(kmh, opts);
+  changeSpeed(kmh);
 }
 
 function changeSpeed(kmh, { now = false } = {}) {
@@ -563,39 +562,9 @@ tm.addEventListener('status', ({ detail: ev }) => {
   if (ev.type === 'targetSpeed') {
     const press = tm.remote.onTarget(ev.speed);
     if (press) endPlan('remote', true);
-    const fix = press && fineRemote && fineOk() && canFix() ? tm.remote.fineStep(press, unit, tm.range) : null;
-    if (fix != null) setTarget(fix, { now: true });
-    else if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
+    if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
   }
   render();
-});
-
-// ---------- fine remote steps ----------
-// Each remote press becomes a 0.1 step instead of the treadmill's 0.5 mph.
-let fineRemote = localStorage.getItem('openpad.fineRemote') === '1';
-/** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
-const canFix = () => ui.speed > 0 && Date.now() - ui.startedAt >= 6000 && Date.now() >= stoppingUntil &&
-  Date.now() >= stopHoldUntil && !stopping;
-const fineOk = () => fineSupported(tm.device?.name);
-function renderFine() {
-  const big = unit === 'mph' ? '0.5 mph' : '0.8 km/h';
-  const small = '0.1 ' + speedLabel(unit);
-  $('fine-row').hidden = !fineOk();
-  if (!fineOk()) {
-    $('fine-hint').textContent = `Each press of the treadmill's remote changes speed by ${big}, as set in its firmware. Smaller steps aren't offered: this treadmill puts its own step back when OpenPad changes it.`;
-    return;
-  }
-  each('#fine-row [data-fine]', (b) => (b.textContent = b.dataset.fine === '1' ? `Fine · ${small}` : `Normal · ${big}`));
-  showPick('fine-row', 'fine', fineRemote ? 1 : 0);
-  $('fine-hint').textContent = fineRemote
-    ? `Each press of the treadmill's remote changes speed by ${small} while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by ${big}, your treadmill doesn't report them and this can't work.`
-    : `Each press of the treadmill's remote changes speed by ${big}, as set in its firmware. Fine turns each press into ${small} while OpenPad is connected.`;
-}
-onPick('fine-row', 'fine', (v) => {
-  fineRemote = v === '1';
-  localStorage.setItem('openpad.fineRemote', v);
-  log.add('remote.fine.setting', { on: fineRemote });
-  renderFine();
 });
 
 // ---------- controls ----------
@@ -661,7 +630,6 @@ click('b-csv', async () => download(`openpad-${new Date().toISOString().slice(0,
 function renderSettings() {
   showPick('unit-row', 'unit', unit);
   $('ver').textContent = VERSION;
-  renderFine();
   $('b-listen').textContent = tm.listenPrivate ? 'Listening to private channel: ON' : 'Listen to private channel: OFF';
   $('b-listen').classList.toggle('sel', tm.listenPrivate);
   $('log-view').textContent = log.text() || '(empty)';

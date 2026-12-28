@@ -8,20 +8,10 @@
 //     never acted on, so a remote STOP or a slow belt can't trigger anything.
 package app.openpad.ble
 
-import app.openpad.ftms.SpeedRange
-import app.openpad.ftms.SpeedUnit
-import app.openpad.ftms.stepSpeed
 import app.openpad.log.AppLog
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-
-/**
- * Whether Fine remote steps can work on this treadmill. Not on the KingSmith C2S (tested
- * 2026-12-13, firmware V74.02.26): it accepts OpenPad's corrected speed, then 1–3.5 s later
- * puts its own big-step target back and keeps it. The demo simulates a C2S.
- */
-fun fineSupported(name: String?, demo: Boolean = false) = !demo && name?.contains("C2S", ignoreCase = true) != true
 
 class RemoteWatch(private val log: AppLog, private val now: () -> Long = System::currentTimeMillis) {
     /** A target the treadmill reported that OpenPad didn't ask for. [from] is null if the old target was unknown. */
@@ -42,8 +32,6 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
     private var lastSpeed: Double? = null
     private var lastGap: Double? = null
     private var drifting = false     // data path saw a change; wait for the belt to settle
-    private val fixes = ArrayDeque<Long>() // recent fine-step corrections, to stop a tug of war
-    private var fixesPaused = false
 
     /** OpenPad is sending this target (call before the command goes out, so its echo is recognised). */
     fun sent(kmh: Double) {
@@ -66,7 +54,7 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
     fun started() { reset(); quietUntil = now() + QUIET_AFTER_START_MS }
 
     /** The belt stopped, paused or is being stopped, or the link changed: forget the target. */
-    fun reset() { target = null; lastSpeed = null; lastGap = null; drifting = false; fixes.clear(); fixesPaused = false }
+    fun reset() { target = null; lastSpeed = null; lastGap = null; drifting = false }
 
     /** True if [kmh] is OpenPad's own doing: one of its recent targets, or a step on the way to one. */
     fun fromApp(kmh: Double): Boolean {
@@ -113,28 +101,6 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
         }
     }
 
-    /**
-     * Fine remote steps: the speed to send instead of [p]'s big step, 0.1 [unit] from the old target.
-     * Null when there's nothing to fix (old target unknown, step already small), or after [MAX_FIXES]
-     * fixes in [FIX_WINDOW_MS]: then it stays off until [reset], so it can't fight the treadmill.
-     */
-    fun fineStep(p: Press, unit: SpeedUnit, range: SpeedRange?): Double? {
-        val from = p.from ?: return null
-        val dir = if (p.to > from) 1 else -1
-        val to = stepSpeed(from, dir, unit, range)
-        if (abs(p.to - from) <= abs(to - from) + TOL) return null
-        val t = now()
-        while (fixes.isNotEmpty() && t - fixes.first() > FIX_WINDOW_MS) fixes.removeFirst()
-        if (fixesPaused || fixes.size >= MAX_FIXES) {
-            if (!fixesPaused) log.add("remote.fine.paused", "fixes" to fixes.size)
-            fixesPaused = true
-            return null
-        }
-        fixes.addLast(t)
-        log.add("remote.fine", "from" to p.to, "to" to to)
-        return to
-    }
-
     /** Presses since the last call (for the per-walk summary), and start counting again. */
     fun takeCount(): Int = presses.also { presses = 0 }
 
@@ -144,8 +110,6 @@ class RemoteWatch(private val log: AppLog, private val now: () -> Long = System:
         const val ECHO_MS = 5000L             // a status event this soon after a command can be its echo
         const val QUIET_AFTER_SEND_MS = 3000L
         const val QUIET_AFTER_START_MS = 6000L
-        const val MAX_FIXES = 8
-        const val FIX_WINDOW_MS = 10_000L
         private const val MAX_SENT = 8
     }
 }

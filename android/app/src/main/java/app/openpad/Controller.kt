@@ -14,7 +14,6 @@ import app.openpad.ble.Conn
 import app.openpad.ble.Found
 import app.openpad.ble.Scanner
 import app.openpad.ble.Treadmill
-import app.openpad.ble.fineSupported
 import app.openpad.data.Backup
 import app.openpad.data.BackupException
 import app.openpad.data.DEFAULT_PRESETS
@@ -104,10 +103,6 @@ data class WalkUi(
     val presets: List<Double> = DEFAULT_PRESETS,
     val theme: ThemeChoice = ThemeChoice.AUTO,
     val listenPrivate: Boolean = false,
-    /** Each remote press becomes a 0.1 step instead of the treadmill's 0.5 mph. */
-    val fineRemote: Boolean = false,
-    /** False for treadmills that put their own remote step back (the C2S): Fine is hidden. */
-    val fineSupported: Boolean = true,
     val hasLastDevice: Boolean = false,
     val lastDeviceName: String? = null,
     val wanted: Boolean = false,
@@ -288,8 +283,6 @@ class Controller(private val app: Application) {
             presets = prefs.presets,
             theme = prefs.theme,
             listenPrivate = tm.listenPrivate,
-            fineRemote = prefs.fineRemote,
-            fineSupported = fineOk(),
             hasLastDevice = prefs.lastAddress != null,
             lastDeviceName = prefs.lastName,
             wanted = tm.wanted,
@@ -369,19 +362,12 @@ class Controller(private val app: Application) {
             is Status.TargetSpeed -> {
                 val press = tm.remote.onTarget(ev.kmh)
                 if (press != null) endPlan("remote", tell = true)
-                val fix = press?.takeIf { prefs.fineRemote && fineOk() && canFix() }?.let { tm.remote.fineStep(it, prefs.unit, tm.range.value) }
-                if (fix != null) setTarget(fix, immediate = true)
-                else if (press != null || now() - touchedAt > 2000) target = ev.kmh
+                if (press != null || now() - touchedAt > 2000) target = ev.kmh
             }
             else -> {}
         }
         refresh()
     }
-
-    private fun fineOk() = fineSupported(tm.deviceName ?: prefs.lastName, tm.demo)
-
-    /** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
-    private fun canFix() = speed > 0 && now() - startedAt >= 6000 && now() >= stopHoldUntil && !stopping()
 
     // ---------- connection ----------
     fun connect(f: Found) {
@@ -496,10 +482,10 @@ class Controller(private val app: Application) {
         refresh()
     }
 
-    /** Set the belt's target. The rail waits for the drag to settle (250 ms); presets and fixes go at once. */
-    fun setTarget(kmh: Double, immediate: Boolean = false) {
+    /** Set the belt's target from the rail, once the drag settles (250 ms). */
+    fun setTarget(kmh: Double) {
         endPlan("manual", tell = true)
-        changeSpeed(kmh, if (immediate) 0 else 250)
+        changeSpeed(kmh, 250)
     }
 
     private fun changeSpeed(kmh: Double, wait: Long) {
@@ -657,11 +643,6 @@ class Controller(private val app: Application) {
     fun setUnit(u: SpeedUnit) { prefs.unit = u; refresh() }
     fun setTheme(t: ThemeChoice) { prefs.theme = t; refresh() }
     fun setStepGoal(g: Int) { prefs.stepGoal = g; refresh() }
-    fun setFineRemote(on: Boolean) {
-        prefs.fineRemote = on
-        log.add("remote.fine.setting", "on" to on)
-        refresh()
-    }
 
     // ---------- Health Connect ----------
     /**
