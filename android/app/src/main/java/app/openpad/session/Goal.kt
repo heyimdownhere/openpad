@@ -1,5 +1,5 @@
 // A goal for one walk: a distance, or today's step goal. It only watches the walk and never
-// sets a speed; the controller ticks it. Mirrors web/js/goal.js.
+// sets a speed; the controller ticks it.
 package app.openpad.session
 
 import app.openpad.ftms.KM_PER_MI

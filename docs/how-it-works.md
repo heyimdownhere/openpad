@@ -181,8 +181,8 @@ it lasted at least 30 seconds.
 ## The web app
 
 It uses Web Bluetooth, which Chrome on Android has, and needs a secure page: HTTPS, or `localhost`,
-which is why `dev.sh` uses `adb reverse`. History lives in the browser's IndexedDB. `sw.js` keeps an
-offline copy, network first.
+which is why `dev.sh` uses `adb reverse`. It's a tester for the connection: live readings, START, STOP,
+− and +, a typed speed, and the log. `sw.js` keeps an offline copy, network first.
 
 With the screen off, Chrome drops the Bluetooth connection. That, and STOP on the lock screen, is why
 the everyday app is [native Android](android.md).

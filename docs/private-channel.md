@@ -76,11 +76,10 @@ doesn't have. Unless they're part of property 9, they aren't available.
 
 ## Listening
 
-Settings → Developer → **Listen** in the Android app, or the Listen switch in the web app. OpenPad writes
+Settings → Developer → **Listen** in the Android app, or the checkbox under the log in the web app. OpenPad writes
 nothing to these services. On the next connect it reads the model, firmware, hardware and software versions
 (`dev.info` in the log; never the serial number) and records whatever arrives on the two notify
-characteristics as `ks.rx` and `ks.vendor.rx`. Identical packets in a row become a `.repeat` count. In the
-web app, tap **Connect** and pick the treadmill again, so Chrome grants access to the extra services.
+characteristics as `ks.rx` and `ks.vendor.rx`. Identical packets in a row become a `.repeat` count.
 
 ## Asking, if it's ever needed again
 

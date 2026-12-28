@@ -11,7 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Hands-free plans: positions, part changes, the end. Mirrors web/test/plan.test.js. */
+/** Hands-free plans: positions, part changes, the end. */
 class PlanTest {
     private val p = Plan("t", "Test", "", listOf(Part(0, 60), Part(2, 30), Part(1, 60)))
 

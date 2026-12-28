@@ -1,226 +1,151 @@
+// The page: connect, watch the readings, start, stop and set the speed.
 import { Treadmill } from './ftms.js';
 import { clampSpeed, DEFAULT_RANGE } from './parse.js';
 import { createLog } from './log.js';
-import { SessionTracker } from './session.js';
-import { store, totals, startOfDay, startOfWeek, toCSV } from './store.js';
-import { speedIn, fromSpeed, distIn, speedLabel, distLabel, stepSpeed } from './units.js';
-import { PLANS, PART_NAMES, planSeconds, PlanRunner } from './plan.js';
-import { GoalRunner, goalDistance, DEFAULT_GOAL_M } from './goal.js';
+import { toMph, toKmh, toMiles, stepSpeed } from './units.js';
 
 const VERSION = '0.2.3';
+const LISTEN_KEY = 'openpad.listenPrivate';
 const $ = (id) => document.getElementById(id);
-const each = (selector, fn) => document.querySelectorAll(selector).forEach(fn);
-const click = (id, fn) => $(id).addEventListener('click', fn);
-/** A click with a short buzz. */
-const tap = (id, fn) => click(id, () => { buzz(); fn(); });
 const log = createLog();
 log.add('app.start', { v: VERSION, chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || 'other' });
 
 const tm = new Treadmill(log);
-tm.listenPrivate = localStorage.getItem('openpad.listenPrivate') === '1';
-const ui = {
-  view: 'connect',
-  speed: 0,          // last reported belt speed
-  target: null,      // speed the user is asking for
-  touchedAt: 0,      // last time the user changed target (don't overwrite it from data)
-  startedAt: 0,      // last START press, to show STOP while the belt spins up
-  reading: {},       // latest merged treadmill data
-  lastSummary: null,
-};
+tm.listenPrivate = localStorage.getItem(LISTEN_KEY) === '1';
 
-// ---------- helpers ----------
-const buzz = () => navigator.vibrate?.(12);
-let toastTimer;
-function toast(msg) {
-  const t = $('toast');
-  t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2500);
-}
-/** Banner over everything. sub = it's reconnecting. */
-function showBanner(title, text, sub) {
-  $('banner-title').textContent = title;
-  $('banner-text').textContent = text;
-  $('banner-sub').hidden = !sub;
-  $('banner').hidden = false;
-}
-/** A row of choice buttons, each with its value in data-<key>. */
-const onPick = (row, key, fn) => each(`#${row} [data-${key}]`, (b) => b.addEventListener('click', () => fn(b.dataset[key])));
-const showPick = (row, key, value) => each(`#${row} [data-${key}]`, (b) => b.classList.toggle('sel', b.dataset[key] === String(value)));
-/** A saved JSON value, or null if it's missing or doesn't pass ok(). */
-function saved(key, ok) {
-  try {
-    const v = JSON.parse(localStorage.getItem(key));
-    return ok(v) ? v : null;
-  } catch { return null; }
-}
-/** A new element with a class and text. */
-function el(tag, className, text) {
-  const e = document.createElement(tag);
-  if (className) e.className = className;
-  if (text) e.textContent = text;
-  return e;
-}
-const fmtTime = (s) => {
-  s = Math.max(0, Math.round(s || 0));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
-};
-let unit = localStorage.getItem('openpad.units') === 'kmh' ? 'kmh' : 'mph';
-const fmtDist = (m) => distIn(m, unit).toFixed(2);
-const fmtSpeed = (kmh) => speedIn(kmh, unit).toFixed(1);
-const running = () => ui.speed > 0 || Date.now() - ui.startedAt < 6000;
-
-// ---------- navigation ----------
-let prevView = 'connect';
-function show(view) {
-  if (view !== ui.view && (view === 'history' || view === 'settings')) prevView = ui.view === 'history' || ui.view === 'settings' ? prevView : ui.view;
-  ui.view = view;
-  for (const v of ['connect', 'walk', 'history', 'settings']) $('v-' + v).hidden = v !== view;
-  if (view === 'history') renderHistory();
-  if (view === 'settings') renderSettings();
-}
-each('[data-go]', (b) => b.addEventListener('click', () => show(b.dataset.go)));
-each('[data-back]', (b) => b.addEventListener('click', () => show(tm.state === 'connected' ? 'walk' : prevView)));
-each('dialog', (d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); })); // tap backdrop
-
-// ---------- session tracking ----------
-const tracker = new SessionTracker({
-  onEnd: async (s) => {
-    ui.lastSummary = s;
-    dropWalk();
-    const presses = tm.remote.takeCount();
-    if (presses) log.add('remote.walk', { presses });
-    log.add('session.saved');
-    releaseWake();
-    try { await store.add(s); } catch (e) { log.add('store.error', { msg: e.message }); }
-  },
-});
-setInterval(() => { tracker.tick(); planTick(); goalTick(); syncWalk(); render(); }, 1000);
-
-// The walk in progress is kept in localStorage (every few seconds, and at once when it starts,
-// stops, is held or ends) so closing or reloading the page can't lose it.
-// The key name dates from when only held walks were kept.
-const HELD_KEY = 'openpad.heldWalk';
-const WALK_SAVE_MS = 5000;
-let walkKey = null, walkSavedAt = 0;
-function dropWalk() { localStorage.removeItem(HELD_KEY); walkKey = null; }
-function syncWalk() {
-  const s = tracker.current;
-  if (!s) { if (walkKey !== null || localStorage.getItem(HELD_KEY)) dropWalk(); return; }
-  const key = `${s.held}|${s.lastSpeed > 0}|${s.start}`;
-  if (key === walkKey && Date.now() - walkSavedAt < WALK_SAVE_MS) return;
-  try { localStorage.setItem(HELD_KEY, tracker.snapshot()); walkKey = key; walkSavedAt = Date.now(); }
-  catch (e) { log.add('store.error', { msg: e.message }); }
-}
-if (localStorage.getItem(HELD_KEY)) {
-  // A walk that wasn't held comes back paused; it saves to History once its pause runs out.
-  const ok = tracker.restore(localStorage.getItem(HELD_KEY));
-  log.add('session.restore', { ok, held: tracker.held });
-  if (!ok) localStorage.removeItem(HELD_KEY);
-}
-function holdWalk() {
-  if (running()) return toast('Stop the belt first');
-  if (!tracker.hold()) return;
-  log.add('session.hold');
-  syncWalk();
-  render();
-}
-function finishWalk() {
-  if (!tracker.current) return;
-  if (running()) return toast('Stop the belt first');
-  log.add('session.savenow');
-  if (!tracker.end()) toast('Walk under 30 seconds: not saved');
-  syncWalk();
-  render();
-}
-tap('b-hold', holdWalk);
-tap('b-finish', finishWalk);
-tap('b-finish-held', finishWalk);
-
-// ---------- wake lock ----------
-let wake = null;
-async function holdWake() {
-  if (wake || !navigator.wakeLock || document.visibilityState !== 'visible') return;
-  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => (wake = null)); } catch { /* denied */ }
-}
-function releaseWake() { wake?.release(); wake = null; }
-document.addEventListener('visibilitychange', () => { if (tracker.current) holdWake(); });
-
-// ---------- render ----------
-// render() runs on every packet and tick: these write to the DOM only when a value changed.
-function text(id, v) { const el = $(id), t = String(v); if (el.textContent !== t) el.textContent = t; }
-function prop(id, name, v) { const el = $(id); if (el[name] !== v) el[name] = v; }
-function attr(el, name, v) { const t = String(v); if (el.getAttribute(name) !== t) el.setAttribute(name, t); }
-function style(id, name, v) { const st = $(id).style; if (st[name] !== v) st[name] = v; }
-
-function render() {
-  const sum = tracker.summary() || ui.lastSummary;
-  const r = ui.reading;
-  text('speed', fmtSpeed(ui.speed));
-  text('dist', fmtDist(sum?.distance));
-  text('u-speed', speedLabel(unit));
-  text('u-dist', distLabel(unit));
-  text('time', fmtTime(sum?.seconds));
-  const kcal = sum?.energy ?? null;
-  prop('kcal-box', 'hidden', kcal == null && r.energy == null);
-  text('kcal', kcal ?? 0);
-  const steps = sum?.steps ?? null;
-  prop('steps-box', 'hidden', steps == null && r.steps == null);
-  text('steps', (steps ?? 0).toLocaleString());
-  const isRunning = running();
-  text('b-main', isRunning ? 'STOP' : 'START');
-  prop('b-main', 'className', 'btn huge ' + (isRunning ? 'stop' : 'go'));
-  text('state', ui.speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : ui.speed > 0 ? 'Walking' : isRunning ? 'Starting…' : tracker.held ? 'Paused' : 'Stopped');
-
-  // Belt stopped mid-walk: count down to the automatic save, offer Pause and Finish.
-  const held = tracker.held;
-  prop('paused', 'hidden', !tracker.current || isRunning);
-  text('paused-title', held ? 'Walk paused' : 'Belt stopped');
-  const left = tracker.msUntilSave();
-  text('paused-text', held ? 'Start the belt to carry on' : `Saves to History in ${fmtTime(Math.ceil((left ?? 0) / 1000))}`);
-  prop('b-hold', 'hidden', held);
-  prop('held', 'hidden', !held);
-
-  const connected = tm.state === 'connected';
-  prop('dot', 'className', 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : ''));
-  text('conn-text', connected ? (tm.device?.name || 'Connected') : tm.state === 'connecting' ? 'Connecting…' : 'Disconnected');
-  const canAdjust = connected && isRunning;
-  for (const id of ['b-up', 'b-down']) prop(id, 'disabled', !canAdjust);
-  prop('b-main', 'disabled', !connected && !isRunning);
-  renderSlider(canAdjust);
-  renderPresets(connected);
-  renderCard(connected);
-}
-
-// ---------- speed slider (vertical, right-thumb rail) ----------
-const range = () => tm.range || DEFAULT_RANGE;
-function renderSlider(enabled) {
-  const { min, max } = range();
-  const v = ui.target ?? ui.speed;
-  const f = v > 0 ? Math.min(1, Math.max(0, (v - min) / (max - min))) : 0;
-  const pct = (f * 100).toFixed(1) + '%';
-  style('fill', 'height', v > 0 ? pct : '0%');
-  style('thumb', 'bottom', pct);
-  text('s-max', fmtSpeed(max));
-  text('s-target', v > 0 ? fmtSpeed(v) : fmtSpeed(min));
-  const s = $('slider');
-  s.classList.toggle('idle', !(v > 0));
-  attr(s, 'aria-valuemin', min);
-  attr(s, 'aria-valuemax', max);
-  attr(s, 'aria-valuenow', v || 0);
-  attr(s, 'aria-disabled', !enabled);
-}
-
+let reading = {};      // latest merged treadmill data
+let speed = 0;         // belt speed in km/h
+let target = null;     // speed the user is asking for
+let touchedAt = 0;     // last time the user changed target (don't overwrite it from data)
+let startedAt = 0;     // last START press, to show STOP while the belt spins up
 let speedTimer;
 let stopHoldUntil = 0; // after STOP, refuse speed changes for a moment
-let stopping = false; // a STOP is on its way
+let stopping = false;  // a STOP is on its way
 let stoppingUntil = 0; // STOP accepted; the belt is slowing down
+let typed = false;     // a speed was typed but not sent yet: don't overwrite it
+let leaving = false;   // the user asked to disconnect
+
+const running = () => speed > 0 || Date.now() - startedAt < 6000;
+
+// ---------- helpers ----------
+const click = (id, fn) => $(id).addEventListener('click', fn);
+/** A click with a short buzz. */
+const tap = (id, fn) => click(id, () => { navigator.vibrate?.(12); fn(); });
+
+let toastTimer;
+function toast(msg) {
+  $('toast').textContent = msg;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 2500);
+}
+
+function showBanner(title, text, reconnecting) {
+  $('banner-title').textContent = title;
+  $('banner-text').textContent = text;
+  $('banner-sub').hidden = !reconnecting;
+  $('banner').hidden = false;
+}
+
+const fmtMph = (kmh) => toMph(kmh).toFixed(1);
+function fmtTime(s) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}
+
+// With the screen off, Chrome drops the connection: keep it on while the belt runs.
+let wake = null, wakeWanted = false;
+async function keepAwake(on) {
+  wakeWanted = on;
+  if (!on) { wake?.release(); wake = null; return; }
+  if (wake || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (wake || !wakeWanted) return lock.release();
+    wake = lock;
+    lock.addEventListener('release', () => { if (wake === lock) wake = null; });
+  } catch { /* denied */ }
+}
+
+// ---------- render ----------
+// Runs on every packet and once a second, so it writes to the page only when something changed.
+function text(id, v) { const el = $(id); if (el.textContent !== v) el.textContent = v; }
+
+function render() {
+  const connected = tm.state === 'connected';
+  const isRunning = running();
+  $('dot').className = 'dot ' + (connected ? 'on' : tm.state === 'connecting' ? 'busy' : '');
+  text('conn-text', connected ? tm.device.name || 'Connected' : tm.state === 'connecting' ? 'Connecting…' : tm.wanted ? 'Reconnecting…' : 'Not connected');
+  text('b-connect', connected ? 'Disconnect' : tm.wanted ? 'Cancel' : 'Connect');
+
+  text('speed', fmtMph(speed));
+  text('state', speed > 0 && Date.now() < stoppingUntil ? 'Stopping…' : speed > 0 ? 'Walking' : isRunning ? 'Starting…' : 'Stopped');
+  const { distance, elapsed, energy, steps } = reading;
+  text('distance', distance == null ? '–' : `${toMiles(distance).toFixed(2)} mi`);
+  text('elapsed', elapsed == null ? '–' : fmtTime(elapsed));
+  text('energy', energy == null ? '–' : `${energy} kcal`);
+  text('steps', steps == null ? '–' : steps.toLocaleString());
+
+  const canAdjust = connected && isRunning;
+  for (const id of ['b-down', 'b-up', 'mph', 'b-set']) $(id).disabled = !canAdjust;
+  if (!typed) $('mph').value = fmtMph(target ?? (speed || range().min));
+  text('range', tm.range ? `${fmtMph(tm.range.min)} to ${fmtMph(tm.range.max)}` : '');
+
+  text('b-main', isRunning ? 'STOP' : 'START');
+  $('b-main').className = 'btn huge ' + (isRunning ? 'stop' : 'go');
+  $('b-main').disabled = !connected && !isRunning;
+  keepAwake(isRunning);
+  renderLog();
+}
+
+function renderLog() {
+  const view = $('log-view'), now = log.text() || '(empty)';
+  if (view.textContent === now) return;
+  const atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 20;
+  view.textContent = now;
+  if (atEnd) view.scrollTop = view.scrollHeight;
+}
+
+setInterval(render, 1000);
+
+// ---------- controls ----------
+const range = () => tm.range || DEFAULT_RANGE;
+
+tap('b-connect', async () => {
+  if (tm.wanted) {
+    if (running() && !confirm('The belt is moving. Disconnect anyway?')) return;
+    leaving = true;
+    tm.disconnect();
+    if (tm.state === 'disconnected') left(); // it was between two tries
+    return render();
+  }
+  try { await tm.pick(); } catch (e) {
+    if (e.name !== 'NotFoundError') toast(e.message.length < 80 ? e.message : "Couldn't connect");
+  }
+});
+
+/** Disconnected on purpose: forget the belt. After a lost link its last speed stays, since it may still be moving. */
+function left() { leaving = false; speed = 0; target = null; startedAt = 0; reading = {}; clearTimeout(speedTimer); }
+
+tap('b-main', async () => {
+  if (running()) return emergencyStop();
+  stopHoldUntil = 0;
+  startedAt = Date.now();
+  render();
+  try {
+    await tm.start();
+    if (tm.range) { target = tm.range.min; await tm.setSpeed(tm.range.min); }
+  } catch (e) {
+    startedAt = 0; render();
+    toast(e.message === 'not supported' ? "Treadmill didn't accept START. Use its button, then control speed here." : 'Start: ' + e.message);
+  }
+});
 
 async function emergencyStop() {
-  endPlan('stop');
   clearTimeout(speedTimer);
   stopHoldUntil = Date.now() + 5000;
-  ui.startedAt = 0; ui.touchedAt = 0;
+  startedAt = 0; touchedAt = 0; typed = false;
   tm.remote.reset();
   // A STOP is already on its way or was accepted and the belt is slowing
   // (the C2S takes ~10 s): sending more only gets "not permitted" back.
@@ -243,428 +168,101 @@ async function emergencyStop() {
   }
 }
 
-// The user's own speed change (rail, keys, − / +): it takes back control from a plan.
-function setTarget(kmh) {
-  endPlan('manual', true);
-  changeSpeed(kmh);
-}
-
-function changeSpeed(kmh, { now = false } = {}) {
+/** Ask for a speed. A run of − / + presses waits 250 ms and sends only where it ends. */
+function changeSpeed(kmh, wait = 250) {
+  typed = false;
   if (Date.now() < stopHoldUntil) return;
-  ui.target = clampSpeed(kmh, tm.range);
-  ui.touchedAt = Date.now();
+  target = clampSpeed(kmh, tm.range);
+  touchedAt = Date.now();
   render();
   clearTimeout(speedTimer);
-  const send = () => tm.setSpeed(ui.target).catch((e) => toast('Speed: ' + e.message));
-  now ? send() : (speedTimer = setTimeout(send, 250));
+  const send = () => tm.setSpeed(target).catch((e) => toast('Speed: ' + e.message));
+  wait ? (speedTimer = setTimeout(send, wait)) : send();
 }
-
-{
-  const s = $('slider');
-  let dragging = false;
-  const fromPointer = (e) => {
-    const r = s.getBoundingClientRect();
-    const f = 1 - (e.clientY - r.top) / r.height;
-    const { min, max } = range();
-    setTarget(min + Math.min(1, Math.max(0, f)) * (max - min));
-  };
-  s.addEventListener('pointerdown', (e) => {
-    if (s.getAttribute('aria-disabled') === 'true') return;
-    dragging = true; s.setPointerCapture(e.pointerId); buzz(); fromPointer(e);
-  });
-  s.addEventListener('pointermove', (e) => dragging && fromPointer(e));
-  s.addEventListener('pointerup', () => (dragging = false));
-  s.addEventListener('pointercancel', () => (dragging = false));
-  s.addEventListener('keydown', (e) => {
-    if (s.getAttribute('aria-disabled') === 'true') return;
-    const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-    if (d) { e.preventDefault(); setTarget(stepSpeed(ui.target ?? ui.speed ?? range().min, d, unit, tm.range)); }
-  });
-}
-
-// ---------- presets: tap to go, long-press to edit ----------
-const PRESET_KEY = 'openpad.presets.kmh';
-const DEFAULT_PRESETS = [1.5, 2.5, 3.7].map((mph) => Math.round(fromSpeed(mph, 'mph') * 100) / 100); // stored in km/h
-const presets = saved(PRESET_KEY, (p) => Array.isArray(p) && p.length === 3 && p.every((x) => typeof x === 'number' && x > 0 && x < 20))
-  ?? DEFAULT_PRESETS.slice();
-
-function renderPresets(connected) {
-  each('.preset', (b) => {
-    const v = presets[+b.dataset.i];
-    const t = fmtSpeed(v);
-    if (b.textContent !== t) b.textContent = t;
-    attr(b, 'aria-label', `Walk at ${t} ${speedLabel(unit)} (hold to edit)`);
-    b.classList.toggle('on', running() && ui.target != null && Math.abs(ui.target - v) < 0.05);
-    if (b.disabled !== !connected) b.disabled = !connected;
-  });
-}
-
-function goPreset(v) {
-  buzz();
-  if (Date.now() < stopHoldUntil) return;
-  endPlan('manual', true);
-  go(v);
-}
-
-/** Walk at v: change speed if the belt is going, otherwise start it at v. */
-async function go(v) {
-  if (running()) return changeSpeed(v, { now: true });
-  ui.startedAt = Date.now();
-  ui.target = clampSpeed(v, tm.range); ui.touchedAt = Date.now();
-  render();
-  try {
-    await tm.start();
-    if (Date.now() < stopHoldUntil) return; // STOP came in between: never send a speed after it
-    await tm.setSpeed(ui.target);
-  } catch (e) {
-    ui.startedAt = 0; endPlan('start'); render(); toast('Start: ' + e.message);
-  }
-}
-
-// ---------- hands-free plans ----------
-const planRunner = new PlanRunner();
-/** Whether a plan or goal can start now; says why if not. */
-function canBegin() {
-  if (tm.state !== 'connected') toast('Connect the treadmill first');
-  else if (stopping || Date.now() < stoppingUntil) toast('Wait for the belt to stop');
-  else return true;
-  return false;
-}
-/** Run a plan: starts the belt if it's stopped. STOP, − / +, the rail, a preset or a remote press take back control. */
-function startPlan(plan) {
-  if (!canBegin()) return;
-  stopHoldUntil = 0;
-  endPlan('plan');
-  const pos = planRunner.start(plan, Date.now());
-  log.add('plan.start', { id: plan.id });
-  go(presets[pos.part.preset]);
-  render();
-}
-/** Stop following the plan or goal (the belt keeps its speed). tell = say so, for manual takeovers. */
-function endPlan(why, tell = false) {
-  const p = planRunner.end();
-  const g = goalRunner.end();
-  if (p) log.add('plan.end', { id: p.id, why });
-  if (g) log.add('goal.end', { kind: g.kind, why });
-  if (tell && (p || g)) toast(`${p ? 'Plan' : 'Goal'} ended: you're in control`);
-}
-
-// ---------- a goal for this walk ----------
-const goalRunner = new GoalRunner();
-const walkNow = () => {
-  const s = tracker.summary();
-  return { distance: s?.distance ?? 0, steps: s?.steps ?? null, seconds: s?.seconds ?? 0, stepsToday: 0 };
-};
-/** Watch goal on this walk. A moving belt keeps its speed; a stopped one starts at preset i: the user just pressed Start. */
-function startGoal(goal, i) {
-  if (!canBegin()) return;
-  endPlan('goal');
-  if (!goalRunner.start(goal, walkNow())) { toast("You've already walked that far"); return render(); }
-  log.add('goal.start', { kind: goal.kind, stop: goal.stop });
-  if (!running()) { stopHoldUntil = 0; go(presets[i]); }
-  render();
-}
-function goalTick() {
-  const g = goalRunner.goal;
-  if (!g) return;
-  // The belt stopped some other way (its own button, the remote, it fell asleep): the goal is over.
-  if (!running()) return endPlan('belt');
-  if (goalRunner.tick(walkNow()) !== 'reached') return;
-  log.add('goal.reached', { stop: g.stop });
-  navigator.vibrate?.([120, 80, 120]);
-  toast(`Goal reached: ${fmtDist(g.amount)} ${distLabel(unit)}${g.stop ? '' : '. The belt is still going.'}`);
-  if (g.stop) emergencyStop();
-}
-
-// The goal sheet: remembers the last choice, so the usual one is a single tap on Start.
-const GOAL_KEY = 'openpad.goal';
-const { amount, stop } = saved(GOAL_KEY, (g) => Number.isInteger(g?.amount) && g.amount > 0 && g.amount <= 100000 && typeof g.stop === 'boolean')
-  ?? { amount: DEFAULT_GOAL_M, stop: true };
-const pick = { amount, stop, preset: 1 };
-function renderGoalSheet() {
-  const walked = walkNow().distance;
-  $('g-val').textContent = distIn(pick.amount, unit).toFixed(1);
-  $('g-unit').textContent = unit === 'mph' ? 'miles' : 'km';
-  $('g-walked').hidden = !walked;
-  $('g-walked').textContent = `Counts this whole walk: ${fmtDist(walked)} ${distLabel(unit)} so far.`;
-  showPick('g-stop', 'stop', pick.stop ? 1 : 0);
-  $('g-start-at').hidden = running();
-  $('g-start-label').textContent = `Start at (${speedLabel(unit)})`;
-  each('#g-presets [data-i]', (b) => (b.textContent = fmtSpeed(presets[+b.dataset.i])));
-  showPick('g-presets', 'i', pick.preset);
-  $('g-keeps').hidden = !running();
-  $('g-go').textContent = running() ? 'Set goal' : 'Start belt';
-  $('g-go').disabled = pick.amount <= walked;
-}
-tap('g-up', () => { pick.amount = goalDistance(pick.amount, +1, unit); renderGoalSheet(); });
-tap('g-down', () => { pick.amount = goalDistance(pick.amount, -1, unit); renderGoalSheet(); });
-onPick('g-stop', 'stop', (v) => { buzz(); pick.stop = v === '1'; renderGoalSheet(); });
-onPick('g-presets', 'i', (v) => { buzz(); pick.preset = +v; renderGoalSheet(); });
-tap('b-goal', () => {
-  $('plan-sheet').close();
-  pick.amount = goalDistance(pick.amount, 0, unit);
-  pick.preset = 1;
-  renderGoalSheet();
-  $('goal-sheet').showModal();
-});
-tap('g-go', () => {
-  $('goal-sheet').close();
-  localStorage.setItem(GOAL_KEY, JSON.stringify({ amount: pick.amount, stop: pick.stop }));
-  startGoal({ kind: 'distance', amount: pick.amount, stop: pick.stop }, pick.preset);
-});
-
-function planTick() {
-  if (!planRunner.active) return;
-  // The belt stopped some other way (its own button, the remote, it fell asleep): the plan is over.
-  if (!running()) return endPlan('belt');
-  const ev = planRunner.tick(Date.now());
-  if (ev?.next) {
-    const v = presets[ev.next.part.preset];
-    changeSpeed(v, { now: true });
-    navigator.vibrate?.([120, 80, 120]);
-    toast(`${PART_NAMES[ev.next.part.preset]}: ${fmtSpeed(v)} ${speedLabel(unit)}`);
-  } else if (ev?.done) {
-    log.add('plan.done');
-    navigator.vibrate?.([120, 80, 120]);
-    toast('Plan done');
-    emergencyStop();
-  }
-}
-/** The card for the plan or goal in progress. */
-function renderCard(connected) {
-  const plan = planRunner.position(Date.now());
-  const goal = goalRunner.position(walkNow());
-  prop('b-plans', 'hidden', !connected || !!plan || !!goal);
-  prop('plan', 'hidden', !plan && !goal);
-  if (!plan && !goal) return;
-  attr($('b-plan-end'), 'aria-label', `End the ${plan ? 'plan' : 'goal'} and keep walking at this speed`);
-  if (plan) {
-    const u = speedLabel(unit);
-    const walk = (part) => `${PART_NAMES[part.preset]} ${fmtSpeed(presets[part.preset])} ${u}`;
-    text('plan-title', `${planRunner.plan.name} · ${fmtTime(plan.totalLeft)} left`);
-    text('plan-now', `${walk(plan.part)} · ${fmtTime(plan.partLeft)}`);
-    text('plan-next', plan.next ? `Next: ${walk(plan.next)}` : 'Then the belt stops');
-  } else {
-    const g = goalRunner.goal;
-    text('plan-title', `Goal · ${fmtDist(g.amount)} ${distLabel(unit)}`);
-    text('plan-now', `${fmtDist(goal.left)} ${distLabel(unit)} to go`);
-    text('plan-next', g.stop ? 'Then the belt stops' : 'Then OpenPad tells you');
-  }
-  const done = plan ? 1 - plan.totalLeft / planSeconds(planRunner.plan) : goal.progress;
-  style('plan-fill', 'width', (done * 100).toFixed(1) + '%');
-}
-tap('b-plan-end', () => { endPlan('button'); render(); });
-tap('b-plans', () => {
-  $('plan-speeds').textContent = 'Your presets: ' + PART_NAMES.map((n, i) => `${n} ${fmtSpeed(presets[i])}`).join(' · ') + ' ' + speedLabel(unit);
-  $('plan-list').replaceChildren(...PLANS.map((plan) => {
-    const b = el('button', 'btn');
-    b.type = 'button';
-    const minutes = planSeconds(plan) / 60;
-    const top = el('span', 'top');
-    top.append(el('span', '', plan.name), el('i', '', `${minutes} min`));
-    b.append(top, el('small', '', plan.about));
-    b.setAttribute('aria-label', `Start ${plan.name}, ${minutes} minutes: ${plan.about}`);
-    b.addEventListener('click', () => { buzz(); $('plan-sheet').close(); startPlan(plan); });
-    return b;
-  }));
-  $('plan-sheet').showModal();
-});
-
-each('.preset', (b) => {
-  let timer = null, long = false;
-  b.addEventListener('pointerdown', () => {
-    long = false;
-    timer = setTimeout(() => { long = true; navigator.vibrate?.(30); openEditor(+b.dataset.i); }, 550);
-  });
-  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(type, () => clearTimeout(timer));
-  b.addEventListener('contextmenu', (e) => e.preventDefault());
-  b.addEventListener('click', () => { if (!long) goPreset(presets[+b.dataset.i]); });
-});
-
-let editIndex = 0, editValue = 0;
-function setEdit(v) { editValue = v; $('e-val').textContent = fmtSpeed(v); }
-function openEditor(i) {
-  editIndex = i; setEdit(presets[i]);
-  $('e-num').textContent = i + 1;
-  $('e-unit').textContent = speedLabel(unit);
-  $('sheet').showModal();
-}
-tap('e-up', () => setEdit(stepSpeed(editValue, +1, unit, tm.range)));
-tap('e-down', () => setEdit(stepSpeed(editValue, -1, unit, tm.range)));
-click('e-reset', () => setEdit(DEFAULT_PRESETS[editIndex]));
-$('sheet').addEventListener('close', () => {
-  if ($('sheet').returnValue !== 'save') return;
-  presets[editIndex] = editValue;
-  localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
-  log.add('preset.saved', { slot: editIndex + 1 });
+const nudge = (dir) => changeSpeed(stepSpeed(target ?? (speed || range().min), dir, tm.range));
+tap('b-up', () => nudge(+1));
+tap('b-down', () => nudge(-1));
+$('speed-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const mph = $('mph').valueAsNumber;
+  $('mph').blur(); // puts the keyboard away
+  if (mph > 0 && running()) changeSpeed(toKmh(mph), 0);
+  typed = false;
   render();
 });
-
-// ---------- theme ----------
-const THEME_KEY = 'openpad.theme';
-function applyTheme(t) {
-  if (t === 'oled' || t === 'navy') document.documentElement.dataset.theme = t;
-  else { delete document.documentElement.dataset.theme; t = 'auto'; }
-  showPick('theme-row', 'theme', t);
-  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
-  document.querySelector('meta[name="theme-color"]').content = bg || '#000000';
-}
-onPick('theme-row', 'theme', (t) => { localStorage.setItem(THEME_KEY, t); applyTheme(t); });
-onPick('unit-row', 'unit', (u) => { localStorage.setItem('openpad.units', u); unit = u; render(); renderSettings(); });
-matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(localStorage.getItem(THEME_KEY)));
-applyTheme(localStorage.getItem(THEME_KEY));
+$('mph').addEventListener('input', () => (typed = true));
+click('b-banner', () => ($('banner').hidden = true));
 
 // ---------- treadmill events ----------
-tm.beltMoving = () => ui.speed > 0;
+tm.beltMoving = () => speed > 0;
 tm.addEventListener('gaveup', () => {
-  if (ui.view === 'walk') show('connect');
   toast('Treadmill not found, stopped trying. It may be asleep.');
   render();
 });
 tm.addEventListener('state', ({ detail: { state } }) => {
-  if (state !== 'connected') {
-    tm.remote.reset();
-    if (goalRunner.goal?.stop && tm.wanted) toast("Goal ended: connection lost. OpenPad won't stop the belt.");
-    endPlan('link');
-  }
-  if (state === 'connected') {
-    $('banner').hidden = true;
-    if (ui.view === 'connect') show('walk');
-  } else if (state === 'disconnected') {
-    if (ui.speed > 0 && tm.wanted) {
+  if (state !== 'connected') tm.remote.reset();
+  if (state === 'connected') $('banner').hidden = true;
+  if (state === 'disconnected') {
+    if (tm.wanted && speed > 0) {
       showBanner('Connection lost', 'The belt may still be moving. Use the remote or the treadmill’s button to stop it.', true);
     }
-    if (!tm.wanted && ui.view === 'walk') show('connect');
+    if (leaving) left();
   }
   render();
 });
 
 tm.addEventListener('data', ({ detail: d }) => {
-  Object.assign(ui.reading, d);
+  Object.assign(reading, d);
   if (d.speed != null) {
-    ui.speed = d.speed;
-    if (d.speed === 0) stoppingUntil = 0;
-    if (Date.now() >= stoppingUntil) tm.remote.onSpeed(d.speed);
-    if (Date.now() - ui.touchedAt > 2000) ui.target = d.speed > 0 ? d.speed : ui.target;
+    speed = d.speed;
+    if (speed === 0) stoppingUntil = 0;
+    if (Date.now() >= stoppingUntil) tm.remote.onSpeed(speed);
+    if (speed > 0 && Date.now() - touchedAt > 2000) target = speed;
   }
-  const before = tracker.current;
-  const wasHeld = tracker.held;
-  tracker.update(ui.reading);
-  if (wasHeld && !tracker.held) log.add('session.resume');
-  syncWalk();
-  if (!before && tracker.current) { ui.lastSummary = null; holdWake(); }
   render();
 });
 
 tm.addEventListener('status', ({ detail: ev }) => {
-  if (ev.type === 'stopped' || ev.type === 'paused') { ui.startedAt = 0; tm.remote.reset(); }
-  if (ev.type === 'started') { ui.startedAt = Date.now(); stoppingUntil = 0; tm.remote.started(); }
+  if (ev.type === 'stopped' || ev.type === 'paused') { startedAt = 0; tm.remote.reset(); }
+  if (ev.type === 'started') { startedAt = Date.now(); stoppingUntil = 0; tm.remote.started(); }
   if (ev.type === 'targetSpeed') {
     const press = tm.remote.onTarget(ev.speed);
-    if (press) endPlan('remote', true);
-    if (press || Date.now() - ui.touchedAt > 2000) ui.target = ev.speed;
+    if (press || Date.now() - touchedAt > 2000) target = ev.speed;
   }
   render();
 });
 
-// ---------- controls ----------
-tap('b-connect', async () => {
-  try { await tm.pick(); } catch (e) {
-    if (e.name !== 'NotFoundError') toast(e.message.length < 80 ? e.message : "Couldn't connect");
-  }
-});
-
-tap('b-main', async () => {
-  if (running()) return emergencyStop();
-  stopHoldUntil = 0;
-  ui.startedAt = Date.now();
-  render();
-  try {
-    await tm.start();
-    if (tm.range) { ui.target = tm.range.min; await tm.setSpeed(tm.range.min); }
-  } catch (e) {
-    ui.startedAt = 0; render();
-    toast(e.message === 'not supported' ? "Treadmill didn't accept START. Use its button, then control speed here." : 'Start: ' + e.message);
-  }
-});
-
-const nudge = (dir) => setTarget(stepSpeed(ui.target ?? (ui.speed || range().min), dir, unit, tm.range));
-tap('b-up', () => nudge(+1));
-tap('b-down', () => nudge(-1));
-click('b-banner', () => ($('banner').hidden = true));
-
-// ---------- history ----------
-async function renderHistory() {
-  let sessions = [];
-  try { sessions = await store.all(); } catch (e) { log.add('store.error', { msg: e.message }); }
-  const fmt = (t) => (t.count ? `${fmtDist(t.distance)} ${distLabel(unit)} · ${fmtTime(t.seconds)}` : '–');
-  $('t-day').textContent = fmt(totals(sessions, startOfDay(Date.now())));
-  $('t-week').textContent = fmt(totals(sessions, startOfWeek(Date.now())));
-  $('empty').hidden = sessions.length > 0;
-  $('b-csv').disabled = !sessions.length;
-  $('list').replaceChildren(...sessions.map((s) => {
-    const li = el('li');
-    const when = el('div', 'when', new Date(s.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
-    when.append(el('small', '', `${fmtDist(s.distance)} ${distLabel(unit)} · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed)} ${speedLabel(unit)} avg${s.steps != null ? ` · ${s.steps.toLocaleString()} steps` : ''}${s.energy != null ? ` · ${s.energy} kcal` : ''}`));
-    const del = el('button', 'del', '✕');
-    del.setAttribute('aria-label', 'Delete walk');
-    del.addEventListener('click', async () => {
-      if (!confirm('Delete this walk?')) return;
-      await store.remove(s.start); renderHistory();
-    });
-    li.append(when, del);
-    return li;
-  }));
-}
-
-function download(name, text, type) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-click('b-csv', async () => download(`openpad-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(await store.all()), 'text/csv'));
-
-// ---------- settings ----------
-function renderSettings() {
-  showPick('unit-row', 'unit', unit);
-  $('ver').textContent = VERSION;
-  $('b-listen').textContent = tm.listenPrivate ? 'Listening to private channel: ON' : 'Listen to private channel: OFF';
-  $('b-listen').classList.toggle('sel', tm.listenPrivate);
-  $('log-view').textContent = log.text() || '(empty)';
-  const r = tm.range;
-  $('dev-info').textContent = tm.state === 'connected'
-    ? `${tm.device?.name || 'Treadmill'}${r ? ` · ${fmtSpeed(r.min)}–${fmtSpeed(r.max)} ${speedLabel(unit)}` : ''}`
-    : 'Not connected.';
-  $('b-disconnect').disabled = tm.state === 'disconnected' && !tm.wanted;
-}
+// ---------- log ----------
 click('b-log-copy', async () => {
   try { await navigator.clipboard.writeText(log.text()); toast('Log copied'); } catch { toast("Couldn't copy"); }
 });
-click('b-log-dl', () => download('openpad-log.txt', log.text(), 'text/plain'));
-click('b-log-clear', () => { log.clear(); renderSettings(); });
-click('b-listen', () => {
-  tm.listenPrivate = !tm.listenPrivate;
-  localStorage.setItem('openpad.listenPrivate', tm.listenPrivate ? '1' : '0');
+click('b-log-save', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([log.text()], { type: 'text/plain' }));
+  a.download = 'openpad-log.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+click('b-log-clear', () => { log.clear(); render(); });
+$('listen').checked = tm.listenPrivate;
+$('listen').addEventListener('change', (e) => {
+  tm.listenPrivate = e.target.checked;
+  localStorage.setItem(LISTEN_KEY, tm.listenPrivate ? '1' : '0');
   log.add('ks.listen', { on: tm.listenPrivate });
-  renderSettings();
   toast(tm.listenPrivate ? 'On: reconnect to start listening' : 'Off');
+  render();
 });
-click('b-disconnect', () => {
-  if (running() && !confirm('The belt is moving. Disconnect anyway?')) return;
-  tm.disconnect(); renderSettings();
-});
+document.addEventListener('visibilitychange', render);
 addEventListener('pagehide', () => log.flush());
 
 // ---------- boot ----------
-if (!Treadmill.supported) {
+$('ver').textContent = VERSION;
+if (Treadmill.supported) {
+  tm.restore().catch(() => {});
+} else {
   $('b-connect').disabled = true;
-  $('connect-hint').hidden = true;
   $('no-bt').hidden = false;
   log.add('app.nobluetooth');
-} else {
-  tm.restore().catch(() => {});
 }
 render();
 // Offline copy (sw.js, network first). After load, so it never delays first paint.

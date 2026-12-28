@@ -1,7 +1,6 @@
 // Turns treadmill readings into walks. A walk starts when the belt moves and ends once it has
 // been stopped for `grace` ms. A paused walk can be held: it then waits, and starting the belt
 // carries on the same walk. Treadmill counters may reset mid-walk; Counter handles that.
-// Mirrors web/js/session.js.
 package app.openpad.session
 
 import app.openpad.ftms.round2

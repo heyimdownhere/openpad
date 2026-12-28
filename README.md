@@ -25,8 +25,10 @@ cd android && ./install.sh
 A release build needs the signing key; [docs/android.md](docs/android.md) covers that, the debug
 build, and every feature in detail. No treadmill nearby? The Connect screen has a demo.
 
-There's also a small web app, for trying out protocol changes: edit, refresh, done. It runs in
-Chrome on Android. `dev.sh` serves it to the phone at `http://localhost:8000`.
+There's also a small web page for testing the connection: live readings, START, STOP, − and +, a
+typed speed in mph, and the log. Edit, refresh, done. It runs in Chrome on Android, and `dev.sh`
+serves it to the phone at `http://localhost:8000`. Walks saved in the browser by older versions of
+it are no longer shown.
 
 ```bash
 cd web && ./dev.sh
@@ -45,15 +47,15 @@ the remote.
 ## Privacy
 
 Nothing leaves the phone unless you export it. The Android app has no internet permission, and the
-web app blocks all outside connections. There are no analytics and no third-party code beyond
+web page blocks all outside connections. There are no analytics and no third-party code beyond
 Google's and JetBrains' own Android libraries. The troubleshooting log stays on the phone and
 holds Bluetooth events only, with addresses masked.
 
 ## How the code is laid out
 
 `android/` is Kotlin and Compose, `web/` is plain JavaScript with no build step. The protocol code
-is written once in each language and has to stay in sync (`Ftms.kt` and `parse.js`, `Goal.kt` and
-`goal.js`, and so on). Both sides are tested against bytes captured from a real C2S.
+is written once in each language and has to stay in sync (`Ftms.kt` and `parse.js`, `Treadmill.kt`
+and `ftms.js`, and so on). Both sides are tested against bytes captured from a real C2S.
 
 Anything added should keep the app easy to use one-handed while walking, small and quick, and private.
 

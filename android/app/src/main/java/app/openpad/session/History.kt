@@ -1,4 +1,4 @@
-// Pure helpers over saved sessions: totals and CSV. Mirrors web/js/store.js.
+// Pure helpers over saved sessions: totals and CSV.
 package app.openpad.session
 
 import java.time.DayOfWeek

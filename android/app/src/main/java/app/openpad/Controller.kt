@@ -1,6 +1,6 @@
 // App-wide state and actions. Lives as long as the process (owned by
 // OpenPadApp), so walks keep going with the screen off while WalkService
-// holds the process in the foreground. Mirrors web/js/app.js.
+// holds the process in the foreground.
 package app.openpad
 
 import android.app.Application

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { RemoteWatch } from '../js/remote.js';
 
 // Remote presses vs OpenPad's own speed changes (speeds in km/h; 0.5 mph ≈ 0.8 km/h).
-// Same cases as android RemoteWatchTest.kt.
+// Same cases as android RemoteWatchTest.kt, which also counts the presses of a walk.
 function setup() {
   let clock = 100000;
   const events = [];
@@ -16,7 +16,6 @@ test("echo of OpenPad's own command is not a press", () => {
   const { w, events, later } = setup();
   w.sent(3.22); later(300);
   assert.equal(w.onTarget(3.22), null);
-  assert.equal(w.presses, 0);
   assert.deepEqual(events, []);
 });
 
@@ -33,7 +32,6 @@ test('press soon after a command is still told apart by its value', () => {
   w.sent(3.22); later(500);
   assert.equal(w.onTarget(3.22), null);
   assert.ok(w.onTarget(4.02));
-  assert.equal(w.presses, 1);
 });
 
 test("values on the way to the app's target are not presses", () => {
@@ -44,12 +42,12 @@ test("values on the way to the app's target are not presses", () => {
   assert.equal(w.target, 4.0);
 });
 
-test('the same target reported twice counts once', () => {
-  const { w, later } = setup();
+test('the same target reported twice is one press', () => {
+  const { w, events, later } = setup();
   w.sent(3.22); later(10000);
   w.onTarget(4.02);
   assert.equal(w.onTarget(4.02), null);
-  assert.equal(w.presses, 1);
+  assert.equal(events.length, 1);
 });
 
 test('refused command restores the previous target', () => {
@@ -79,8 +77,6 @@ test('data path: belt leaving the target with no command is logged once', () => 
   for (const v of [3.22, 3.22, 3.5, 3.8, 4.02, 4.02]) { w.onSpeed(v); later(1000); }
   assert.deepEqual(events, ['remote.press src=data from=3.22 dir=up']);
   assert.equal(w.target, 4.02);
-  assert.equal(w.takeCount(), 1);
-  assert.equal(w.presses, 0);
 });
 
 test("data path: belt ramping toward the app's target is not a press", () => {
@@ -107,14 +103,6 @@ test('belt at zero forgets the target', () => {
   assert.equal(w.target, null);
 });
 
-test('status after a data-path change is not counted twice', () => {
-  const { w, later } = setup();
-  w.sent(3.22); later(10000);
-  for (const v of [3.22, 3.22, 3.6]) { w.onSpeed(v); later(1000); }
-  w.onTarget(4.02);
-  assert.equal(w.presses, 1);
-});
-
 test("a late repeat of a press, on the way back to OpenPad's new speed, is not another press", () => {
   const { w, later } = setup();
   w.sent(3.22); later(10000);
@@ -122,5 +110,4 @@ test("a late repeat of a press, on the way back to OpenPad's new speed, is not a
   w.sent(3.4); later(200);
   assert.equal(w.onTarget(3.4), null);
   assert.equal(w.onTarget(4.02), null);
-  assert.equal(w.presses, 1);
 });

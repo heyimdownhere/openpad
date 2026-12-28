@@ -186,19 +186,20 @@ kotlinx-coroutines, with the platform's own SQLite and SharedPreferences for sto
 under 3 MB.
 
 ```
-ftms/        the protocol, units and 0.1 steps (parse.js, units.js)
+ftms/        the protocol, units and 0.1 steps
 ble/         Treadmill: connect, subscribe, reconnect    ControlPoint: commands and STOP
              GattQueue: one Bluetooth operation at a time (Android's rule)
              RemoteWatch: presses on the remote          Scanner: finds treadmills
-session/     walks, plans, goals, calories, totals, CSV (session.js, plan.js, goal.js, store.js)
+session/     walks, plans, goals, calories, totals, CSV
 data/        SQLite history and settings, the backup file
 health/      Health Connect
-log/         the troubleshooting log (log.js)
+log/         the troubleshooting log
 service/     the walk notification, and the Quick Settings tile
 ui/          the screens
-Controller   app state and actions (app.js)
+Controller   app state and actions
 MainActivity permissions, navigation, file dialogs, the alarm
 ```
 
-The names in brackets are the web app's versions. A change to one belongs in the other, and the unit
-tests are mirrored too.
+These have a twin in `web/js/`: `Ftms.kt` (`parse.js`), `ControlPoint.kt` and `Treadmill.kt`
+(`ftms.js`), `RemoteWatch.kt` (`remote.js`) and `AppLog.kt` (`log.js`). A change to one belongs in the
+other, and their unit tests are mirrored too.

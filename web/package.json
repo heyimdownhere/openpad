@@ -3,7 +3,7 @@
   "version": "0.2.3",
   "private": true,
   "type": "module",
-  "description": "Private, tracker-free WalkingPad controller (no dependencies)",
+  "description": "WalkingPad connection tester (no dependencies)",
   "scripts": {
     "test": "node --test test/*.test.js",
     "dev": "./dev.sh"

@@ -1,5 +1,5 @@
 // Hands-free walks: built-in speed plans that OpenPad runs itself, since the C2S has no auto mode.
-// Each part walks at one of your presets. The controller ticks it. Mirrors web/js/plan.js.
+// Each part walks at one of your presets. The controller ticks it.
 package app.openpad.session
 
 /** One part of a plan: walk at preset [preset] (0 easy, 1 steady, 2 brisk) for [seconds]. */

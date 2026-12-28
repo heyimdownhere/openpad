@@ -122,7 +122,7 @@ private fun sane(s: Session) =
         s.avgSpeed >= 0 && s.avgSpeed.isFinite() && s.maxSpeed >= 0 && s.maxSpeed.isFinite()
 
 // ---------- CSV exports ----------
-/** What toCsv() (and the web app's export) writes. */
+/** What toCsv() (and the web app's export used to) writes. */
 private const val CSV_HEADER = "start,duration_s,distance_m,distance_mi,steps,kcal,avg_kmh,max_kmh,avg_mph"
 private val CSV_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 

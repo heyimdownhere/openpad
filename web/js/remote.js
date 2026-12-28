@@ -13,7 +13,6 @@ export class RemoteWatch {
     this.log = log;
     this.now = now;
     this.target = null; // the treadmill's target as far as OpenPad knows (km/h)
-    this.presses = 0; // since the last takeCount()
     this.sentList = []; // { from, kmh, at }
     this.quietUntil = 0; // ignore belt speed until then (start-up, just after a command)
     this.lastSpeed = null;
@@ -56,11 +55,9 @@ export class RemoteWatch {
   onTarget(kmh) {
     if (!(kmh > 0) || this.fromApp(kmh)) return null;
     const from = this.target;
-    const counted = this.drifting; // the data path already counted this change
     this.target = kmh;
     this.lastGap = null; this.drifting = false;
     if (from != null && Math.abs(kmh - from) < TOL) return null; // same target reported again
-    if (!counted) this.presses++;
     this.log.add('remote.press', { src: 'status', from: from ?? '?', to: kmh });
     return { from, to: kmh };
   }
@@ -83,11 +80,7 @@ export class RemoteWatch {
     if (this.now() < this.quietUntil || prevGap == null) return;
     if (gap >= DRIFT && gap > prevGap + TOL / 2) {
       this.drifting = true;
-      this.presses++;
       this.log.add('remote.press', { src: 'data', from: t, dir: kmh > t ? 'up' : 'down' });
     }
   }
-
-  /** Presses since the last call (for the per-walk summary), and start counting again. */
-  takeCount() { const n = this.presses; this.presses = 0; return n; }
 }

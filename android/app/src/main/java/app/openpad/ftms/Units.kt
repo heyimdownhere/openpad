@@ -1,4 +1,4 @@
-// Display units. The treadmill speaks km/h; speeds are converted only for display. Mirrors web/js/units.js.
+// Display units. The treadmill speaks km/h; speeds are converted only for display.
 package app.openpad.ftms
 
 enum class SpeedUnit(val speed: String, val dist: String) {
