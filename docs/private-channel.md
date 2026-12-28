@@ -1,11 +1,13 @@
 # KingSmith's extra services
 
 FTMS gives speed, distance, energy, time and steps. For anything else, such as error codes, you have
-to ask KingSmith's own service, the "FTMS supplement". This is what's known about it, what the C2S
-answered, and how OpenPad asks without risking anything.
+to ask KingSmith's own service, the "FTMS supplement". This is what's known about it and what the C2S
+answered.
 
 The short version: the C2S answers reads after an unlock handshake. It reports no fault, and no auto
-mode. It sends nothing on this service by itself.
+mode. It sends nothing on this service by itself. With both questions answered, the code that asked them
+is gone from OpenPad, which now only listens. To get it back, look for `Supplement` and `readProperty` in
+commit `4d8a0a3`, the one before the removal, or in version 0.5.2 (`ea00ba2`).
 
 ## The services
 
@@ -65,27 +67,26 @@ the checksum. An errCode of 0 means the read worked.
 | 6 | childLock | 13 | lightColor |
 | 7 | maxLimitSpeed | 200 | customProgram |
 
-In modeStatus, bits 5–7 are the mode (0 manual, 1 auto, 2 standby, 3 course, 4 program) and bit 8 says
+In modeStatus (`_setPropertyToBlueModel` in KS Fit), bits 5–7 are the mode (0 manual, 1 auto, 2 standby, 3 course, 4 program) and bit 8 says
 whether auto mode is supported. Switching to auto would be a write, `72 01 03 0A 20 00 A0`.
 
 There's no temperature in any protocol in the app. `voltage` and `electricCurrent` exist only in
 KingSmith's older protocol (header `0x81`, on the `FE00` service of earlier WalkingPads), which the C2S
 doesn't have. Unless they're part of property 9, they aren't available.
 
-## What OpenPad will send
+## Listening
 
-Only the unlock, and reads of properties 4, 5, 9 and 10. It can't build a set, firmware or action
-command, and a unit test checks that other properties are refused.
+Settings → Developer → **Listen** in the Android app, or the Listen switch in the web app. OpenPad writes
+nothing to these services. On the next connect it reads the model, firmware, hardware and software versions
+(`dev.info` in the log; never the serial number) and records whatever arrives on the two notify
+characteristics as `ks.rx` and `ks.vendor.rx`. Identical packets in a row become a `.repeat` count. In the
+web app, tap **Connect** and pick the treadmill again, so Chrome grants access to the extra services.
 
-**Listen** (Settings → Developer, both apps) writes nothing. On the next connect it reads the model,
-firmware, hardware and software versions (`dev.info` in the log; never the serial number) and records
-whatever arrives on the two notify characteristics as `ks.rx` and `ks.vendor.rx`. Identical packets in
-a row become a `.repeat` count. In the web app, tap **Connect** and pick the treadmill again, so Chrome
-grants access to the extra services.
+## Asking, if it's ever needed again
 
-**Read error code** and **Check auto mode** (Android only) each ask for confirmation and need the belt
-stopped. They unlock once per connection, send one read, and wait 2 s. The log shows `ks.tx`, then
-`ks.reply` with a checksum check or `ks.noreply`; the auto mode result is `ks.mode`.
+The removed code sent only the unlock (once per connection) and reads of properties 4, 5, 9 and 10, with
+the belt stopped, after a confirmation, and waited 2 s for the reply. It couldn't build a set, firmware or
+action command. Keep it that way.
 
 ## What the C2S answered
 

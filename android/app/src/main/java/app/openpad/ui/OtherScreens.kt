@@ -257,8 +257,6 @@ fun SettingsScreen(
     onAddStopTile: () -> Unit, onCopyLog: () -> Unit, onSaveLog: () -> Unit, onClearLog: () -> Unit,
 ) {
     val pal = LocalPal.current
-    // Which read is waiting for confirmation: null, "error" or "auto".
-    var confirmRead by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
         PageHeader("Settings", onBack)
 
@@ -339,24 +337,7 @@ fun SettingsScreen(
         Section("Developer")
         Hint("Listen-only: records what the treadmill sends on KingSmith's extra Bluetooth services into the log. OpenPad never writes to them. Takes effect on the next connect.")
         Choices(listOf(false to "Listen: off", true to "Listen: on"), ui.listenPrivate) { c.setListenPrivate(it) }
-        Spacer(Modifier.size(8.dp))
-        PadButton("Read error code (experimental)", { confirmRead = "error" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-        Hint("Sends one read request (72 00 01 05 78) with the belt stopped, and logs the reply. 0 = no fault.", Modifier.padding(top = 6.dp))
-        Spacer(Modifier.size(8.dp))
-        PadButton("Check auto mode (experimental)", { confirmRead = "auto" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-        Hint("Sends one read request (72 00 01 0A 7D) with the belt stopped: does the treadmill report auto mode support, and which mode is it in? Doesn't change anything.", Modifier.padding(top = 6.dp))
-
         Text("OpenPad ${BuildConfig.VERSION_NAME}. No accounts, no analytics. This app has no internet permission.",
             color = pal.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
-    }
-
-    confirmRead?.let { which ->
-        AlertDialog(
-            onDismissRequest = { confirmRead = null },
-            title = { Text(if (which == "auto") "Check auto mode?" else "Read error code?") },
-            text = { Text("Sends KingSmith's unlock handshake (if not sent yet on this connection), then one property read. The belt must be stopped. Neither changes a setting; both were tested on the C2S. Stand clear of the belt.") },
-            confirmButton = { TextButton(onClick = { confirmRead = null; if (which == "auto") c.readAutoMode() else c.readErrorCode() }) { Text("Send once") } },
-            dismissButton = { TextButton(onClick = { confirmRead = null }) { Text("Cancel") } },
-        )
     }
 }

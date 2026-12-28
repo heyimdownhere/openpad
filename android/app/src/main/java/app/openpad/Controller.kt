@@ -29,13 +29,11 @@ import app.openpad.data.writeBackup
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.Status
-import app.openpad.ftms.Supplement
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.fmtDist
 import app.openpad.ftms.fmtSpeed
 import app.openpad.ftms.stepSpeed
-import app.openpad.ftms.toHex
 import app.openpad.health.Health
 import app.openpad.health.HealthSync
 import app.openpad.log.AppLog
@@ -725,34 +723,6 @@ class Controller(private val app: Application) {
         log.add("ks.listen", "on" to on)
         toast(if (on) "On: takes effect on the next connect" else "Off")
         refresh()
-    }
-
-    /** Experimental, belt stopped only: one read of KingSmith property 5 (error code). */
-    fun readErrorCode() = readOnce(5) { "Reply: ${it.toHex()}" }
-
-    /** Experimental, belt stopped only: one read of property 10 (modeStatus): does the C2S have auto mode? */
-    fun readAutoMode() = readOnce(10) { reply ->
-        val p = Supplement.propertyValue(reply, 10)
-        if (p == null) "Reply: ${reply.toHex()} (couldn't decode, see the log)"
-        else if (p.errCode != 0) "Treadmill refused the read (error ${p.errCode})".also { log.add("ks.mode", "errCode" to p.errCode) }
-        else Supplement.modeStatus(p.value).let { m ->
-            log.add("ks.mode", "value" to "0x%04x".format(p.value), "mode" to m.mode, "autoSupported" to m.autoSupported)
-            "Auto mode ${if (m.autoSupported) "supported" else "not supported"} · now ${m.mode}"
-        }
-    }
-
-    private fun readOnce(id: Int, show: (ByteArray) -> String) {
-        if (!_ui.value.connected) return toast("Not connected")
-        if (tm.demo) return toast("Not available in demo mode")
-        if (running()) return toast("Stop the belt first")
-        scope.launch {
-            try {
-                val reply = tm.readProperty(id)
-                toast(reply?.let(show) ?: "No reply. See the log.")
-            } catch (e: Exception) {
-                toast("Read failed: ${e.message}")
-            }
-        }
     }
 
     // ---------- history ----------

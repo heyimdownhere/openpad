@@ -19,7 +19,6 @@ import app.openpad.ftms.ControlResponse
 import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.Status
-import app.openpad.ftms.Supplement
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.Uuids
 import app.openpad.ftms.parseSpeedRange
@@ -31,10 +30,7 @@ import app.openpad.ftms.u8
 import app.openpad.log.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,14 +38,11 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.sign
-import kotlin.random.Random
 
 enum class Conn { DISCONNECTED, CONNECTING, CONNECTED }
 
@@ -67,7 +60,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     val data: SharedFlow<TreadmillData> = _data.asSharedFlow()
     private val _status = MutableSharedFlow<Status>(extraBufferCapacity = 16)
     val status: SharedFlow<Status> = _status.asSharedFlow()
-    private val _supplement = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
 
     /** Debug: subscribe to KingSmith's extra services and log what they send. */
     @Volatile var listenPrivate = false
@@ -95,8 +87,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     private var retryJob: Job? = null
     private var setupJob: Job? = null
     private var lastDataLog = 0L
-    private var supplementSubscribed = false
-    private var supplementUnlocked = false   // per connection: the C2S ignores reads until unlocked
 
     val cp = ControlPoint(log, write = { bytes -> writeChar(Uuids.CONTROL_POINT, bytes) })
 
@@ -142,8 +132,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         gatt = null
         runCatching { g.close() }
         chars = emptyMap()
-        supplementSubscribed = false
-        supplementUnlocked = false
         setupJob?.cancel()
         gattQueue.failAll()
         cp.failPending("disconnected")
@@ -210,7 +198,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
                     if (ev is Status.ControlLost) scope.launch { runCatching { cp.command(Cmd.requestControl()) } }
                     _status.tryEmit(ev)
                 }
-                Uuids.KS_NOTIFY -> { privateLog("ks.rx", value); _supplement.tryEmit(value) }
+                Uuids.KS_NOTIFY -> privateLog("ks.rx", value)
                 Uuids.VENDOR_NOTIFY -> privateLog("ks.vendor.rx", value)
             }
         }
@@ -236,7 +224,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             val found = HashMap<UUID, BluetoothGattCharacteristic>()
             for ((service, uuids) in listOf(
                 Uuids.FTMS to listOf(Uuids.TREADMILL_DATA, Uuids.CONTROL_POINT, Uuids.MACHINE_STATUS, Uuids.SPEED_RANGE),
-                Uuids.KS_SUPPLEMENT to listOf(Uuids.KS_NOTIFY, Uuids.KS_WRITE),
+                Uuids.KS_SUPPLEMENT to listOf(Uuids.KS_NOTIFY),
                 Uuids.VENDOR to listOf(Uuids.VENDOR_NOTIFY),
             )) for (u in uuids) g.getService(service)?.getCharacteristic(u)?.let { found[u] = it }
             if (Uuids.TREADMILL_DATA !in found || Uuids.CONTROL_POINT !in found) throw IOException("treadmill data/control point missing")
@@ -255,7 +243,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             attempt = 0
             lostAt = 0
             _state.value = Conn.CONNECTED
-            log.add("ble.state", "state" to "connected", "ks" to (Uuids.KS_WRITE in found))
+            log.add("ble.state", "state" to "connected", "ks" to (Uuids.KS_NOTIFY in found))
             if (listenPrivate) runCatching { startPrivateListen(g) }.onFailure { log.add("ks.error", "msg" to (it.message ?: "")) }
             runCatching { cp.command(Cmd.requestControl()) }
         } catch (e: Exception) {
@@ -280,7 +268,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         for ((u, tag) in listOf(Uuids.KS_NOTIFY to "ks.rx", Uuids.VENDOR_NOTIFY to "ks.vendor.rx")) {
             if (u !in chars) { log.add("ks.unavailable", "which" to tag); continue }
             runCatching { subscribe(u); n++ }.onFailure { log.add("ks.error", "which" to tag, "msg" to (it.message ?: "")) }
-            if (u == Uuids.KS_NOTIFY) supplementSubscribed = true
         }
         if (n > 0) log.add("ks.listening")
     }
@@ -394,49 +381,5 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             else -> 2
         }
         scope.launch { delay(40); cp.onResponse(byteArrayOf(0x80.toByte(), op.toByte(), result.toByte())) }
-    }
-
-    val supplementAvailable get() = Uuids.KS_WRITE in chars && Uuids.KS_NOTIFY in chars
-
-    /** Write one supplement frame and wait up to 2 s for a reply of the same [group]. */
-    private suspend fun ask(group: Int, bytes: ByteArray): ByteArray? = coroutineScope {
-        // UNDISPATCHED: the reply collector is subscribed before the write goes out.
-        val wait = async(start = CoroutineStart.UNDISPATCHED) {
-            withTimeoutOrNull(2000) { _supplement.first { it.isNotEmpty() && it.u8(0) == group } }
-        }
-        writeChar(Uuids.KS_WRITE, bytes)
-        wait.await()
-    }
-
-    /** Experimental: the unlock handshake (see Supplement.unlock). Returns the reply, or null after 2 s. */
-    suspend fun unlock(): ByteArray? {
-        if (!supplementAvailable) throw IOException("supplement service not found")
-        val name = deviceName ?: throw IOException("no device name")
-        if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
-        val bytes = Supplement.unlock(name, Random.nextInt(255))
-        log.add("ks.tx", "hex" to bytes.toHex(), "cmd" to "unlock")
-        val result = ask(Supplement.SYSTEM, bytes)
-        log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
-            "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false),
-            "accepted" to (result?.let { Supplement.unlockAccepted(it) }))
-        if (result != null && Supplement.unlockAccepted(result) == true) supplementUnlocked = true
-        return result
-    }
-
-    /** Experimental: one KingSmith property READ (see Supplement). Returns the reply, or null after 2 s. */
-    suspend fun readProperty(id: Int): ByteArray? {
-        if (!supplementAvailable) throw IOException("supplement service not found")
-        if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
-        // The C2S answers reads only after the unlock handshake (verified 2026-12-07).
-        if (!supplementUnlocked) {
-            val u = unlock() ?: throw IOException("no reply to unlock")
-            if (Supplement.unlockAccepted(u) != true) throw IOException("unlock refused: ${u.toHex()}")
-        }
-        val bytes = Supplement.readProperty(id)
-        log.add("ks.tx", "hex" to bytes.toHex(), "prop" to Supplement.READABLE[id])
-        val result = ask(Supplement.PROPERTY, bytes)
-        log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
-            "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false))
-        return result
     }
 }

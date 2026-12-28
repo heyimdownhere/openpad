@@ -23,10 +23,9 @@ object Uuids {
         "hardware" to uuid16(0x2a27), "software" to uuid16(0x2a28),
     ) // serial number (0x2A25) is deliberately never read
 
-    // KingSmith "FTMS supplement" service, as cached by Android for the C2S.
+    // KingSmith's "FTMS supplement" service, only listened to (docs/private-channel.md).
     val KS_SUPPLEMENT: UUID = UUID.fromString("24e2521c-f63b-48ed-85be-c5330a00fdf7")
     val KS_NOTIFY: UUID = UUID.fromString("24e2521c-f63b-48ed-85be-c5330b00fdf7")
-    val KS_WRITE: UUID = UUID.fromString("24e2521c-f63b-48ed-85be-c5330d00fdf7")
     // Unknown service on the C2S, probably the Bluetooth chip vendor's.
     val VENDOR: UUID = UUID.fromString("5833ff01-9b8b-5191-6142-22a4536ef123")
     val VENDOR_NOTIFY: UUID = UUID.fromString("5833ff03-9b8b-5191-6142-22a4536ef123")
@@ -183,72 +182,4 @@ object Cmd {
         val v = roundHalfUp(clampSpeed(kmh, range) * 100).toInt()
         return byteArrayOf(Op.SET_SPEED.toByte(), (v and 0xff).toByte(), (v shr 8).toByte())
     }
-}
-
-/**
- * KingSmith "FTMS supplement" frames, written to KS_WRITE and answered on KS_NOTIFY (see
- * docs/private-channel.md): [group, 0x00, length, payload..., sum of all bytes & 0xFF].
- * Only property READS and the unlock handshake. Set, OTA and action commands are left out on purpose.
- */
-object Supplement {
-    const val SYSTEM = 0x71
-    const val PROPERTY = 0x72
-
-    /** The properties OpenPad may READ. */
-    val READABLE = mapOf(4 to "motorVersion", 5 to "errCode", 9 to "readOnly", 10 to "modeStatus")
-
-    fun wrap(vararg body: Int): ByteArray {
-        val sum = body.sum() and 0xff
-        return (body.toList() + sum).map { it.toByte() }.toByteArray()
-    }
-
-    /** Read one property (op 0x00). Writing (op 0x01) is never built. */
-    fun readProperty(id: Int): ByteArray {
-        require(id in READABLE) { "only ${READABLE.values.joinToString()} may be read" }
-        return wrap(PROPERTY, 0x00, 0x01, id)
-    }
-
-    /** One property from a read reply: errCode 0 = OK, anything else = the treadmill refused. */
-    data class Prop(val id: Int, val errCode: Int, val value: Int)
-
-    /** Property [id] from a read reply, or null: [0x72, 0x80, len, then (id, errCode, lo, hi) each, checksum]. */
-    fun propertyValue(reply: ByteArray, id: Int): Prop? {
-        if (reply.size < 3 || reply.u8(0) != PROPERTY || reply.u8(1) != 0x80) return null
-        for (n in 0 until reply.u8(2) / 4) {
-            val i = 3 + 4 * n
-            if (i + 3 >= reply.size) break
-            if (reply.u8(i) == id) return Prop(id, reply.u8(i + 1), reply.u8(i + 2) or (reply.u8(i + 3) shl 8))
-        }
-        return null
-    }
-
-    /**
-     * The unlock handshake KS Fit sends after connecting; it changes no setting. 71 00 05 r k0 k1 k2 k3 cs,
-     * where k = (last 4 characters of the BLE name, read little-endian) + r, sent little-endian.
-     */
-    fun unlock(deviceName: String, r: Int): ByteArray {
-        require(r in 0..254)
-        val tail = deviceName.takeLast(4).toByteArray(Charsets.US_ASCII)
-        var base = 0L
-        tail.reversed().forEach { base = (base shl 8) or (it.toLong() and 0xff) }
-        val k = base + r
-        return wrap(SYSTEM, 0x00, 0x05, r, (k and 0xff).toInt(), ((k shr 8) and 0xff).toInt(), ((k shr 16) and 0xff).toInt(), ((k shr 24) and 0xff).toInt())
-    }
-
-    /** Unlock reply (`_parseSystemInfo`): 71 80 00 … = accepted. Null if it isn't an unlock reply. */
-    fun unlockAccepted(reply: ByteArray): Boolean? {
-        if (reply.size < 3 || reply.u8(0) != SYSTEM || reply.u8(1) != 0x80) return null
-        return reply.u8(2) == 0
-    }
-
-    data class ModeStatus(val mode: String, val autoSupported: Boolean)
-
-    /** modeStatus (property 10): bits 5–7 = mode, bit 8 = auto mode supported (KS Fit `_setPropertyToBlueModel`). */
-    fun modeStatus(v: Int) = ModeStatus(
-        mode = when (((v and 0xff) shr 5) and 7) { 0 -> "manual"; 1 -> "auto"; 2 -> "standby"; 3 -> "course"; 4 -> "program"; else -> "unknown" },
-        autoSupported = (v shr 8) and 1 == 1,
-    )
-
-    fun checksumOk(v: ByteArray): Boolean =
-        v.size >= 2 && (v.dropLast(1).sumOf { it.toInt() and 0xff } and 0xff) == (v.last().toInt() and 0xff)
 }

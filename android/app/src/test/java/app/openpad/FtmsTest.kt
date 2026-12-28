@@ -85,39 +85,4 @@ class FtmsTest {
         assertEquals("not permitted", parseControlResponse(hex("80 08 05 01"))!!.text)
         assertTrue(parseControlResponse(hex("80 08 01 02"))!!.ok)
     }
-
-    @Test fun `supplement property read frame`() {
-        assertEquals("72 00 01 05 78", Supplement.readProperty(5).toHex())
-        assertEquals("72 00 01 04 77", Supplement.readProperty(4).toHex())
-        assertTrue(Supplement.checksumOk(hex("72 00 01 05 78")))
-        assertFalse(Supplement.checksumOk(hex("72 00 01 05 79")))
-    }
-
-    @Test fun `unlock frame and reply`() {
-        // "-C2S" read little-endian = 0x5332432D
-        assertEquals("71 00 05 00 2d 43 32 53 6b", Supplement.unlock("KS-AP-C2S", 0).toHex())
-        assertEquals("71 00 05 05 32 43 32 53 75", Supplement.unlock("KS-AP-C2S", 5).toHex())
-        assertTrue(Supplement.checksumOk(Supplement.unlock("KS-AP-C2S", 200)))
-        assertEquals(true, Supplement.unlockAccepted(hex("71 80 00 f1")))
-        assertEquals(false, Supplement.unlockAccepted(hex("71 80 01 f2")))
-        assertNull(Supplement.unlockAccepted(hex("72 80 00 f2")))
-    }
-
-    @Test fun `modeStatus read frame and decoding`() {
-        assertEquals("72 00 01 0a 7d", Supplement.readProperty(10).toHex())
-        // Reply 72 80 04 [0a 00 20 01]: value 0x0120 = auto supported (bit 8), mode 1 = auto (bits 5-7)
-        val p = Supplement.propertyValue(Supplement.wrap(0x72, 0x80, 0x04, 0x0a, 0x00, 0x20, 0x01), 10)
-        assertEquals(Supplement.Prop(10, 0, 0x0120), p)
-        assertEquals(Supplement.ModeStatus("auto", true), Supplement.modeStatus(p!!.value))
-        assertEquals(Supplement.ModeStatus("manual", false), Supplement.modeStatus(0x0000))
-        assertEquals(Supplement.ModeStatus("standby", true), Supplement.modeStatus(0x0140))
-        // refused (errCode 1), wrong group, set-reply op, wrong id
-        assertEquals(1, Supplement.propertyValue(Supplement.wrap(0x72, 0x80, 0x04, 0x0a, 0x01, 0x00, 0x00), 10)!!.errCode)
-        assertNull(Supplement.propertyValue(Supplement.wrap(0x71, 0x80, 0x04, 0x0a, 0x00, 0x00, 0x00), 10))
-        assertNull(Supplement.propertyValue(Supplement.wrap(0x72, 0x81, 0x04, 0x0a, 0x00, 0x00, 0x00), 10))
-        assertNull(Supplement.propertyValue(Supplement.wrap(0x72, 0x80, 0x04, 0x05, 0x00, 0x00, 0x00), 10))
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun `settable properties can never be built`() { Supplement.readProperty(6) } // childLock
 }

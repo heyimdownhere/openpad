@@ -17,17 +17,13 @@
 - [ ] "Use my weight" grants READ_WEIGHT and WRITE_ACTIVE_CALORIES_BURNED, and OpenHealth's Active cal box picks up walks
 - [ ] Put OpenPad first for distance and calories in Health Connect too (steps are done)
 
-## Decide
-
-- [ ] Show the treadmill's error code in Settings? Every read needs the unlock handshake first, which is a write, though it changes no setting. Run time and motor current aren't among the properties KS Fit reads. Show it anyway, or close this
-
 ## Auto mode
 
-The C2S says it has none ([docs/private-channel.md](docs/private-channel.md)). What's left to check:
+The C2S says it has none ([docs/private-channel.md](docs/private-channel.md)), and OpenPad no longer asks. Reopen this only if one of these turns something up:
 
 - [ ] Where does KS Fit show "Auto" for this pad (screenshot)? Its code shows the switch only when the treadmill reports support
-- [ ] If the remote has a mode key: switch to auto with it, then **Check auto mode** again. Does the value change?
-- [ ] If support ever reads 1 (say, after KS Fit's later queries, `systemInfo` and `propertyList`), add an Auto / Manual switch: a property write, belt stopped
+- [ ] Does the remote have a mode key? If so, the mode check would have to come back to see whether the value changes
+- [ ] If support ever reads 1 (say, after KS Fit's later queries, `systemInfo` and `propertyList`), an Auto / Manual switch could be added: a property write, belt stopped
 
 ## Later, maybe
 
