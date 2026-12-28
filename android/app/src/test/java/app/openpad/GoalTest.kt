@@ -12,7 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Goals for one walk. Mirrors web/test/goal.test.js. */
+/** Goals for one walk. */
 class GoalTest {
     private val mile = Goal(GoalKind.DISTANCE, 1609, stop = true)
     private val steps = Goal(GoalKind.STEPS, 8000, stop = true)

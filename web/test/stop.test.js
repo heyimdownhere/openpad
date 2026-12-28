@@ -48,8 +48,9 @@ test('control + stop is enough when control had been lost', async () => {
 });
 
 test('all refused → rejects so the app can raise the alarm', async () => {
-  const { tm } = fakeTreadmill({ '08 01': 0x05, '08 02': 0x05, '08': 0x02 });
-  await assert.rejects(tm.stop());
+  const { tm, sent } = fakeTreadmill({ '08 01': 0x05, '08 02': 0x05, '08': 0x02 });
+  await assert.rejects(tm.stop(), { message: 'not supported' });
+  assert.deepEqual(sent, ['08 02', '08 01', '00', '08 02', '00', '08 01', '08']);
 });
 
 test('stop cancels queued speed changes', async () => {

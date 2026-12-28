@@ -1,6 +1,6 @@
 // App-wide state and actions. Lives as long as the process (owned by
 // OpenPadApp), so walks keep going with the screen off while WalkService
-// holds the process in the foreground. Mirrors web/js/app.js.
+// holds the process in the foreground.
 package app.openpad
 
 import android.app.Application
@@ -14,34 +14,28 @@ import app.openpad.ble.Conn
 import app.openpad.ble.Found
 import app.openpad.ble.Scanner
 import app.openpad.ble.Treadmill
-import app.openpad.ble.fineSupported
 import app.openpad.data.Backup
 import app.openpad.data.BackupException
 import app.openpad.data.DEFAULT_PRESETS
 import app.openpad.data.DEFAULT_STEP_GOAL
+import app.openpad.data.DEFAULT_TILES
 import app.openpad.data.Prefs
 import app.openpad.data.SessionStore
 import app.openpad.data.ThemeChoice
-import app.openpad.data.DEFAULT_TILES
 import app.openpad.data.Tile
 import app.openpad.data.newWalks
 import app.openpad.data.readBackup
 import app.openpad.data.writeBackup
-import app.openpad.health.Health
-import app.openpad.health.HealthSync
-import app.openpad.session.withWeight
-import java.time.Instant
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.Status
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.clampSpeed
-import app.openpad.ftms.stepSpeed
 import app.openpad.ftms.fmtDist
 import app.openpad.ftms.fmtSpeed
-import app.openpad.ftms.fmtTime
-import app.openpad.ftms.Supplement
-import app.openpad.ftms.toHex
+import app.openpad.ftms.stepSpeed
+import app.openpad.health.Health
+import app.openpad.health.HealthSync
 import app.openpad.log.AppLog
 import app.openpad.service.WalkService
 import app.openpad.session.DEFAULT_GOAL_M
@@ -51,6 +45,7 @@ import app.openpad.session.GoalPos
 import app.openpad.session.GoalRunner
 import app.openpad.session.PART_NAMES
 import app.openpad.session.Plan
+import app.openpad.session.PlanPos
 import app.openpad.session.PlanRunner
 import app.openpad.session.Reading
 import app.openpad.session.Session
@@ -59,6 +54,9 @@ import app.openpad.session.WalkNow
 import app.openpad.session.startOfDay
 import app.openpad.session.toCsv
 import app.openpad.session.totals
+import app.openpad.session.withWeight
+import java.io.File
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -71,22 +69,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
-/** A hands-free plan in progress, as the walk screen shows it. */
-data class PlanUi(
-    val name: String,
-    val part: String,
-    /** This part's speed (km/h). */
-    val kmh: Double,
-    val partLeft: Int,
-    val totalLeft: Int,
-    /** The next part's name and speed, or null in the last part. */
-    val next: String?,
-    val nextKmh: Double?,
-    /** 0..1 through the whole plan. */
-    val progress: Float,
-)
+/** The hands-free plan in progress, as the walk screen shows it. */
+data class PlanUi(val plan: Plan, val pos: PlanPos)
 
 /** The goal for this walk, as the walk screen shows it. */
 data class GoalUi(val goal: Goal, val pos: GoalPos)
@@ -116,10 +101,6 @@ data class WalkUi(
     val presets: List<Double> = DEFAULT_PRESETS,
     val theme: ThemeChoice = ThemeChoice.AUTO,
     val listenPrivate: Boolean = false,
-    /** Each remote press becomes a 0.1 step instead of the treadmill's 0.5 mph. */
-    val fineRemote: Boolean = false,
-    /** False for treadmills that put their own remote step back (the C2S): Fine is hidden. */
-    val fineSupported: Boolean = true,
     val hasLastDevice: Boolean = false,
     val lastDeviceName: String? = null,
     val wanted: Boolean = false,
@@ -194,15 +175,16 @@ class Controller(private val app: Application) {
     private var stoppingUntil = 0L  // STOP accepted; the belt is slowing down
     private var sessionIsDemo = false
     /**
-     * The walk in progress is kept here (every few seconds, and at once when it starts, stops,
-     * is held or ends) so a crash, an update or Android closing the app can't lose it.
-     * The file name dates from when only held walks were kept.
+     * The walk in progress, so a crash, an update or Android closing the app can't lose it.
+     * (The name is from when only held walks were kept.)
      */
     private val walkFile = File(app.filesDir, "held-walk.txt")
     private var walkSaved = false
     private var walkSavedAt = 0L
     private var walkKey: Any? = null
+
     private fun dropWalk() { if (walkSaved) { walkFile.delete(); walkSaved = false }; walkKey = null }
+
     private fun syncWalk() {
         if (!tracker.active || sessionIsDemo) return dropWalk()
         val key = Triple(tracker.held, speed > 0, tracker.summary()?.start)
@@ -210,8 +192,14 @@ class Controller(private val app: Application) {
         if (key == walkKey && t - walkSavedAt < WALK_SAVE_MS) return
         val text = tracker.snapshot() ?: return dropWalk()
         runCatching { walkFile.writeText(text); walkSaved = true; walkSavedAt = t; walkKey = key }
-            .onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
+            .onFailure { logError("store.error", it) }
     }
+
+    private fun logError(event: String, e: Throwable, op: String? = null) = log.add(event, "op" to op, "msg" to (e.message ?: ""))
+
+    /** Send one walk to Health Connect. Returns whether it worked. */
+    private suspend fun sendToHealth(s: Session): Boolean =
+        runCatching { health.write(s, prefs.weightKg) }.onFailure { logError("hc.error", it, "write") }.isSuccess
 
     private val tracker = SessionTracker(onEnd = { raw ->
         val s = raw.withWeight(prefs.weightKg)
@@ -222,11 +210,9 @@ class Controller(private val app: Application) {
         log.add("session.saved")
         toast("Walk saved")
         scope.launch(Dispatchers.IO) {
-            runCatching { store.add(s) }.onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
+            runCatching { store.add(s) }.onFailure { logError("store.error", it) }
             _history.value = runCatching { store.all() }.getOrDefault(_history.value)
-            if (prefs.healthSync != HealthSync.OFF) {
-                runCatching { health.write(s, prefs.weightKg) }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
-            }
+            if (prefs.healthSync != HealthSync.OFF) sendToHealth(s)
         }
     })
 
@@ -251,15 +237,14 @@ class Controller(private val app: Application) {
 
     private fun now() = System.currentTimeMillis()
     private fun running() = speed > 0 || now() - startedAt < 6000
+    /** A STOP is on its way, or was accepted and the belt is slowing down. */
+    private fun stopping() = stopJob?.isActive == true || now() < stoppingUntil
     private fun needsTick() = (tracker.active && !tracker.held) || running() || planRunner.active || goalRunner.active
 
     /** Today's steps from Health Connect, when sync is On and they were read today. */
     private fun healthToday() = healthSteps?.takeIf { prefs.healthSync == HealthSync.BOTH && healthStepsDay == startOfDay(now()) }
 
-    /**
-     * An active walk isn't saved yet, so add its steps on top. With Health Connect
-     * "On", today's total comes from it (phone, watch and saved walks).
-     */
+    /** The walk in progress isn't in either total yet, so its steps go on top. */
     private fun stepsToday(active: Session?): Int =
         (healthToday()?.toInt() ?: totals(_history.value, startOfDay(now())).steps) + (active?.steps ?: 0)
 
@@ -288,7 +273,7 @@ class Controller(private val app: Application) {
                 tracker.held -> "Paused"
                 else -> "Stopped"
             },
-            saveInMs = if (tracker.active && speed <= 0 && !r) tracker.msUntilSave() else null,
+            saveInMs = if (tracker.active && !r) tracker.msUntilSave() else null,
             held = tracker.held,
             range = tm.range.value,
             alarm = alarm,
@@ -296,8 +281,6 @@ class Controller(private val app: Application) {
             presets = prefs.presets,
             theme = prefs.theme,
             listenPrivate = tm.listenPrivate,
-            fineRemote = prefs.fineRemote,
-            fineSupported = fineOk(),
             hasLastDevice = prefs.lastAddress != null,
             lastDeviceName = prefs.lastName,
             wanted = tm.wanted,
@@ -311,7 +294,7 @@ class Controller(private val app: Application) {
             healthStepsToday = healthToday(),
             weightKg = prefs.weightKg,
             weightAllowed = weightAllowed,
-            plan = planUi(),
+            plan = planRunner.plan?.let { p -> planRunner.position(now())?.let { PlanUi(p, it) } },
             goal = goalRunner.goal?.let { g -> goalRunner.position(walkNow())?.let { GoalUi(g, it) } },
             lastGoal = prefs.goal,
         )
@@ -377,20 +360,12 @@ class Controller(private val app: Application) {
             is Status.TargetSpeed -> {
                 val press = tm.remote.onTarget(ev.kmh)
                 if (press != null) endPlan("remote", tell = true)
-                val fix = press?.takeIf { prefs.fineRemote && fineOk() && canFix() }?.let { tm.remote.fineStep(it, prefs.unit, tm.range.value) }
-                if (fix != null) setTarget(fix, immediate = true)
-                else if (press != null || now() - touchedAt > 2000) target = ev.kmh
+                if (press != null || now() - touchedAt > 2000) target = ev.kmh
             }
             else -> {}
         }
         refresh()
     }
-
-    private fun fineOk() = fineSupported(tm.deviceName ?: prefs.lastName, tm.demo)
-
-    /** Only correct a remote press while walking: never while starting, stopping or just after STOP. */
-    private fun canFix() = speed > 0 && now() - startedAt >= 6000 && now() >= stoppingUntil &&
-        now() >= stopHoldUntil && stopJob?.isActive != true
 
     // ---------- connection ----------
     fun connect(f: Found) {
@@ -448,7 +423,7 @@ class Controller(private val app: Application) {
         tm.remote.reset()
         // A STOP is already on its way or was accepted and the belt is slowing
         // (the C2S takes ~10 s): sending more only gets "not permitted" back.
-        if (stopJob?.isActive == true || now() < stoppingUntil) {
+        if (stopping()) {
             log.add("stop.skip", "why" to if (stopJob?.isActive == true) "sending" else "slowing")
             refresh()
             return
@@ -505,10 +480,10 @@ class Controller(private val app: Application) {
         refresh()
     }
 
-    /** Set the belt's target. The rail waits for the drag to settle (250 ms); presets and fixes go at once. */
-    fun setTarget(kmh: Double, immediate: Boolean = false) {
+    /** Set the belt's target from the rail, once the drag settles (250 ms). */
+    fun setTarget(kmh: Double) {
         endPlan("manual", tell = true)
-        changeSpeed(kmh, if (immediate) 0 else 250)
+        changeSpeed(kmh, 250)
     }
 
     private fun changeSpeed(kmh: Double, wait: Long) {
@@ -562,10 +537,17 @@ class Controller(private val app: Application) {
     }
 
     // ---------- hands-free plans ----------
+    /** Whether a plan or goal can start now; says why if not. */
+    private fun canBegin(): Boolean {
+        if (!_ui.value.connected) toast("Connect the treadmill first")
+        else if (stopping()) toast("Wait for the belt to stop")
+        else return true
+        return false
+    }
+
     /** Run [p]: starts the belt if it's stopped. STOP, − / +, the rail, a preset or a remote press take back control. */
     fun startPlan(p: Plan) {
-        if (!_ui.value.connected) return toast("Connect the treadmill first")
-        if (stopJob?.isActive == true || now() < stoppingUntil) return toast("Wait for the belt to stop")
+        if (!canBegin()) return
         stopHoldUntil = 0
         endPlan("plan")
         val pos = planRunner.start(p, now())
@@ -588,12 +570,10 @@ class Controller(private val app: Application) {
     // ---------- a goal for this walk ----------
     /**
      * Watch [g] on this walk. A moving belt keeps its speed; a stopped one starts at preset
-     * [preset], because the user just pressed Start. The same things that end a plan end a goal,
-     * and from then on nothing here touches the belt.
+     * [preset], because the user just pressed Start.
      */
     fun startGoal(g: Goal, preset: Int) {
-        if (!_ui.value.connected) return toast("Connect the treadmill first")
-        if (stopJob?.isActive == true || now() < stoppingUntil) return toast("Wait for the belt to stop")
+        if (!canBegin()) return
         prefs.goal = g
         endPlan("goal")
         if (!goalRunner.start(g, walkNow())) {
@@ -649,18 +629,6 @@ class Controller(private val app: Application) {
         }
     }
 
-    private fun planUi(): PlanUi? {
-        val p = planRunner.plan ?: return null
-        val pos = planRunner.position(now()) ?: return null
-        val presets = prefs.presets
-        return PlanUi(
-            name = p.name, part = PART_NAMES[pos.part.preset], kmh = presets[pos.part.preset],
-            partLeft = pos.partLeft, totalLeft = pos.totalLeft,
-            next = pos.next?.let { PART_NAMES[it.preset] }, nextKmh = pos.next?.let { presets[it.preset] },
-            progress = 1f - pos.totalLeft.toFloat() / p.seconds,
-        )
-    }
-
     fun savePreset(i: Int, kmh: Double) {
         prefs.presets = prefs.presets.toMutableList().also { it[i] = kmh }
         log.add("preset.saved", "slot" to i + 1)
@@ -673,11 +641,7 @@ class Controller(private val app: Application) {
     fun setUnit(u: SpeedUnit) { prefs.unit = u; refresh() }
     fun setTheme(t: ThemeChoice) { prefs.theme = t; refresh() }
     fun setStepGoal(g: Int) { prefs.stepGoal = g; refresh() }
-    fun setFineRemote(on: Boolean) {
-        prefs.fineRemote = on
-        log.add("remote.fine.setting", "on" to on)
-        refresh()
-    }
+
     // ---------- Health Connect ----------
     /**
      * Apply a Health Connect choice once the permissions it needs are [granted].
@@ -700,11 +664,9 @@ class Controller(private val app: Application) {
     }
 
     /**
-     * Send every saved walk to Health Connect. Repeats are harmless (records are keyed by start time).
-     * With a weight, past walks' calories are worked out again from it first, in OpenPad's own history
-     * too, so the history and Health Connect agree.
-     * Walks from a CSV stay out: their start time isn't exact, so a walk Health Connect
-     * already has would be sent under a new key and counted twice.
+     * Send every saved walk to Health Connect, with calories redone from your weight if it's known.
+     * Repeats are harmless: records are keyed by start time. That's also why walks from a CSV stay
+     * out: their start isn't exact, so one that's already there would count twice.
      */
     fun syncAllWalks() {
         if (prefs.healthSync == HealthSync.OFF) return
@@ -716,13 +678,12 @@ class Controller(private val app: Application) {
                 val changed = redone.filterIndexed { i, s -> s.energy != saved[i].energy }
                 runCatching { changed.forEach(store::add) }
                     .onSuccess { log.add("store.kcal", "walks" to changed.size) }
-                    .onFailure { log.add("store.error", "msg" to (it.message ?: "")) }
+                    .onFailure { logError("store.error", it) }
                 redone
             }
             _history.value = all
             val send = all.filter { !it.approx }
-            var ok = 0
-            for (s in send) runCatching { health.write(s, prefs.weightKg); ok++ }.onFailure { log.add("hc.error", "op" to "write", "msg" to (it.message ?: "")) }
+            val ok = send.count { sendToHealth(it) }
             log.add("hc.backfill", "walks" to send.size, "ok" to ok)
             toast(if (ok == send.size) "Sent ${walks(send.size)} to Health Connect" else "Sent $ok of ${walks(send.size)}. See the log.")
             refreshHealthSteps()
@@ -739,13 +700,13 @@ class Controller(private val app: Application) {
             // Your weight, for walk calories (kept in prefs for walks saved while in the background).
             runCatching { health.latestWeightKg() }
                 .onSuccess { kg -> if (kg != null) prefs.weightKg = kg; log.add("hc.weight", "has" to (kg != null)) }
-                .onFailure { log.add("hc.error", "op" to "weight", "msg" to (it.message ?: "")) }
+                .onFailure { logError("hc.error", it, "weight") }
             weightAllowed = runCatching { health.granted().containsAll(Health.WEIGHT) }.getOrDefault(false)
             if (prefs.healthSync != HealthSync.BOTH) { refresh(); return@launch }
             val day = startOfDay(now())
             runCatching { health.stepsSince(Instant.ofEpochMilli(day)) }
                 .onSuccess { healthSteps = it; healthStepsDay = day; log.add("hc.read", "ok" to (it != null)) }
-                .onFailure { log.add("hc.error", "op" to "read", "msg" to (it.message ?: "")) }
+                .onFailure { logError("hc.error", it, "read") }
             refresh()
         }
     }
@@ -764,39 +725,11 @@ class Controller(private val app: Application) {
         refresh()
     }
 
-    /** Experimental, belt stopped only: one read of KingSmith property 5 (error code). */
-    fun readErrorCode() = readOnce(5) { "Reply: ${it.toHex()}" }
-
-    /** Experimental, belt stopped only: one read of property 10 (modeStatus): does the C2S have auto mode? */
-    fun readAutoMode() = readOnce(10) { reply ->
-        val p = Supplement.propertyValue(reply, 10)
-        if (p == null) "Reply: ${reply.toHex()} (couldn't decode, see the log)"
-        else if (p.errCode != 0) "Treadmill refused the read (error ${p.errCode})".also { log.add("ks.mode", "errCode" to p.errCode) }
-        else Supplement.modeStatus(p.value).let { m ->
-            log.add("ks.mode", "value" to "0x%04x".format(p.value), "mode" to m.mode, "autoSupported" to m.autoSupported)
-            "Auto mode ${if (m.autoSupported) "supported" else "not supported"} · now ${m.mode}"
-        }
-    }
-
-    private fun readOnce(id: Int, show: (ByteArray) -> String) {
-        if (!_ui.value.connected) return toast("Not connected")
-        if (tm.demo) return toast("Not available in demo mode")
-        if (running() || speed > 0) return toast("Stop the belt first")
-        scope.launch {
-            try {
-                val reply = tm.readProperty(id)
-                toast(reply?.let(show) ?: "No reply. See the log.")
-            } catch (e: Exception) {
-                toast("Read failed: ${e.message}")
-            }
-        }
-    }
-
     // ---------- history ----------
     fun loadHistory() {
         scope.launch {
             _history.value = withContext(Dispatchers.IO) {
-                runCatching { store.all() }.onFailure { log.add("store.error", "msg" to (it.message ?: "")) }.getOrDefault(emptyList())
+                runCatching { store.all() }.onFailure { logError("store.error", it) }.getOrDefault(emptyList())
             }
         }
     }
@@ -806,7 +739,7 @@ class Controller(private val app: Application) {
             val approx = _history.value.any { it.start == start && it.approx } // never sent there
             withContext(Dispatchers.IO) { store.remove(start) }
             if (prefs.healthSync != HealthSync.OFF && !approx) {
-                runCatching { health.delete(start) }.onFailure { log.add("hc.error", "op" to "delete", "msg" to (it.message ?: "")) }
+                runCatching { health.delete(start) }.onFailure { logError("hc.error", it, "delete") }
             }
             loadHistory()
         }
@@ -864,13 +797,9 @@ class Controller(private val app: Application) {
     suspend fun csv(): String = withContext(Dispatchers.IO) { toCsv(store.all()) }
 
     // ---------- haptics ----------
-    private val vibrator get() = app.getSystemService(Vibrator::class.java)
-    private fun buzzPart() {
-        runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 120, 80, 120), -1)) }
+    private fun buzzPart() = buzz(0, 120, 80, 120)
+    private fun buzzAlarm() = buzz(0, 300, 100, 300, 100, 300)
+    private fun buzz(vararg pattern: Long) {
+        runCatching { app.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(pattern, -1)) }
     }
-    private fun buzzAlarm() {
-        runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 300, 100, 300, 100, 300), -1)) }
-    }
-
-    fun resetPreset(i: Int) = DEFAULT_PRESETS[i]
 }

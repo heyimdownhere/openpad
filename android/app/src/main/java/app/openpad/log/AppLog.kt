@@ -1,9 +1,6 @@
-// Local troubleshooting log. Records device/protocol events only.
-// Never stores personal details: event names are restricted to a fixed
-// shape, values must be numbers/booleans/short strings, and strings are
-// scrubbed of Bluetooth addresses, emails and long digit runs.
-// Timestamps are seconds since app start, not wall-clock dates.
-// Mirrors web/js/log.js.
+// Local troubleshooting log: device and protocol events, never personal details. Values must be
+// numbers, booleans or short strings, scrubbed of Bluetooth addresses, emails and long digit runs.
+// Times are seconds since app start, not dates. Mirrors web/js/log.js.
 package app.openpad.log
 
 import java.io.File
@@ -46,9 +43,8 @@ private fun clean(detail: Array<out Pair<String, Any?>>): List<Pair<String, Stri
 private fun fmtNum(d: Double) = if (d == Math.floor(d) && !d.isInfinite()) d.toLong().toString() else d.toString()
 
 /**
- * @param file where the log is kept (null = memory only, for tests). It's read and trimmed
- *   once, on the log thread at start-up; after that new lines are only appended to it.
- * @param now monotonic clock in ms
+ * Kept in [file] (null = memory only, for tests): read and trimmed once at start-up on the log
+ * thread, then only appended to. [now] is a monotonic clock in ms.
  */
 class AppLog(private val file: File? = null, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     private val t0 = now()

@@ -1,7 +1,5 @@
-// A goal for one walk: walk a distance, or walk until today's step goal is
-// reached. At the goal the belt stops, or OpenPad only tells you.
-// A goal never sets a speed: it only watches the walk.
-// Pure logic, no Android: the controller ticks it. Mirrors web/js/goal.js.
+// A goal for one walk: a distance, or today's step goal. It only watches the walk and never
+// sets a speed; the controller ticks it.
 package app.openpad.session
 
 import app.openpad.ftms.KM_PER_MI
@@ -21,10 +19,7 @@ data class GoalPos(val left: Int, val progress: Float)
 /** Walking this long without a step count means the treadmill doesn't send one. */
 private const val NO_STEPS_AFTER_S = 30
 
-/**
- * Watches one goal. [tick] says when it's reached; anything else (STOP, − / +,
- * the rail, a preset, a remote press, link loss) ends it through [end].
- */
+/** Watches one goal. [tick] says when it's reached; anything that takes back control calls [end]. */
 class GoalRunner {
     enum class Event { REACHED, NO_STEPS }
 

@@ -1,6 +1,4 @@
-// Walking calories from your weight (ACSM walking equation, level treadmill).
-// The treadmill's own kcal assumes a default weight; with yours from Health
-// Connect the numbers fit you. Pure, unit tested.
+// Walking calories from your weight (ACSM walking equation). The treadmill's own figure assumes a default weight.
 package app.openpad.session
 
 /** Total burned during the walk, and the part above resting (what "active calories" means). */

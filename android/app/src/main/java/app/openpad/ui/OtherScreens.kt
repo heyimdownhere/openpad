@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,6 +27,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,16 +43,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.openpad.BuildConfig
+import app.openpad.Controller
 import app.openpad.R
 import app.openpad.RestoreUi
 import app.openpad.WalkUi
-import app.openpad.ble.Found
 import app.openpad.data.ThemeChoice
 import app.openpad.ftms.SpeedUnit
 import app.openpad.ftms.fmtDist
 import app.openpad.ftms.fmtSpeed
 import app.openpad.ftms.fmtTime
+import app.openpad.health.HealthSync
 import app.openpad.session.Session
+import app.openpad.session.Totals
 import app.openpad.session.startOfDay
 import app.openpad.session.startOfWeek
 import app.openpad.session.totals
@@ -58,7 +64,6 @@ import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 @Composable
 private fun PageHeader(title: String, onBack: () -> Unit) {
@@ -82,10 +87,12 @@ private fun Hint(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun ConnectScreen(
-    ui: WalkUi, scanning: Boolean, timedOut: Boolean, found: List<Found>,
-    onConnectLast: () -> Unit, onScan: () -> Unit, onStopScan: () -> Unit, onPick: (Found) -> Unit, onDemo: () -> Unit,
-    onHistory: () -> Unit, onSettings: () -> Unit, onFinishHeld: () -> Unit,
+    ui: WalkUi, c: Controller, onConnectLast: () -> Unit, onScan: () -> Unit, onHistory: () -> Unit, onSettings: () -> Unit,
 ) {
+    val scanning by c.scanner.scanning.collectAsStateWithLifecycle()
+    val found by c.scanner.found.collectAsStateWithLifecycle()
+    val timedOut by c.scanner.timedOut.collectAsStateWithLifecycle()
+    DisposableEffect(Unit) { onDispose { c.scanner.stop() } }
     val pal = LocalPal.current
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (ui.held) Row(
@@ -96,7 +103,7 @@ fun ConnectScreen(
                 Text("Walk paused", fontWeight = FontWeight.Bold)
                 Text("Connect and start the belt to carry on", fontSize = 13.sp, color = pal.dim)
             }
-            TextButton(onClick = onFinishHeld) { Text("Finish", color = pal.accent, fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { c.saveNow() }) { Text("Finish", color = pal.accent, fontWeight = FontWeight.Bold) }
         }
         Spacer(Modifier.weight(1f))
         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(84.dp).clip(RoundedCornerShape(20.dp)))
@@ -118,17 +125,17 @@ fun ConnectScreen(
                 // The search stops by itself after 30 s (it's hard on the battery).
                 Text(if (found.isEmpty()) "No treadmill found" else "Stopped looking", color = pal.dim, modifier = Modifier.weight(1f))
                 TextButton(onClick = onScan) { Text("Search again", color = pal.accent, fontWeight = FontWeight.Bold) }
-                if (ui.hasLastDevice) TextButton(onClick = onStopScan) { Text("Back", color = pal.dim) }
+                if (ui.hasLastDevice) TextButton(onClick = { c.scanner.stop() }) { Text("Back", color = pal.dim) }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 for (f in found) {
-                    PadButton("${f.name}   ${bars(f.rssi)}", { onPick(f) }, Modifier.fillMaxWidth(), height = 64.dp, fontSize = 18.sp)
+                    PadButton("${f.name}   ${bars(f.rssi)}", { c.connect(f) }, Modifier.fillMaxWidth(), height = 64.dp, fontSize = 18.sp)
                 }
             }
             if (found.isEmpty()) Hint("Make sure the treadmill is on and KS Fit is closed.", Modifier.padding(top = 8.dp))
         }
         Hint("Close KS Fit first: the treadmill accepts one connection at a time.", Modifier.padding(top = 16.dp))
-        TextButton(onClick = onDemo, modifier = Modifier.padding(top = 12.dp)) { Text("Try the demo (no treadmill needed)", color = pal.accent) }
+        TextButton(onClick = { c.startDemo() }, modifier = Modifier.padding(top = 12.dp)) { Text("Try the demo (no treadmill needed)", color = pal.accent) }
         Spacer(Modifier.weight(1f))
         Row {
             TextButton(onClick = onHistory) { Text("History", color = pal.dim) }
@@ -144,13 +151,16 @@ private fun bars(rssi: Int) = when {
 // ---------------- History ----------------
 
 private val WHEN = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a")
+private fun started(s: Session) = WHEN.format(Instant.ofEpochMilli(s.start).atZone(ZoneId.systemDefault()))
 
 @Composable
-fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, onDelete: (Long) -> Unit, onExport: () -> Unit, onRestore: () -> Unit) {
+fun HistoryScreen(unit: SpeedUnit, c: Controller, onBack: () -> Unit, onExport: () -> Unit, onRestore: () -> Unit) {
+    val sessions by c.history.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { c.loadHistory() }
     val pal = LocalPal.current
     var confirm by remember { mutableStateOf<Session?>(null) }
     val now = System.currentTimeMillis()
-    fun fmt(t: app.openpad.session.Totals) = if (t.count > 0) "${fmtDist(t.distance, unit)} ${unit.dist} · ${fmtTime(t.seconds)}" else "–"
+    fun fmt(t: Totals) = if (t.count > 0) "${fmtDist(t.distance, unit)} ${unit.dist} · ${fmtTime(t.seconds)}" else "–"
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         PageHeader("History", onBack)
@@ -168,7 +178,7 @@ fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, 
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.panel).padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(WHEN.format(Instant.ofEpochMilli(s.start).atZone(ZoneId.systemDefault())))
+                        Text(started(s))
                         Text(buildString {
                             append("${fmtDist(s.distance, unit)} ${unit.dist} · ${fmtTime(s.seconds)} · ${fmtSpeed(s.avgSpeed, unit)} ${unit.speed} avg")
                             s.steps?.let { append(" · ${NumberFormat.getIntegerInstance().format(it)} steps") }
@@ -190,8 +200,8 @@ fun HistoryScreen(sessions: List<Session>, unit: SpeedUnit, onBack: () -> Unit, 
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text("Delete this walk?") },
-            text = { Text(WHEN.format(Instant.ofEpochMilli(s.start).atZone(ZoneId.systemDefault()))) },
-            confirmButton = { TextButton(onClick = { onDelete(s.start); confirm = null }) { Text("Delete", color = pal.stop) } },
+            text = { Text(started(s)) },
+            confirmButton = { TextButton(onClick = { c.deleteSession(s.start); confirm = null }) { Text("Delete", color = pal.stop) } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
     }
@@ -241,57 +251,37 @@ fun RestoreDialog(r: RestoreUi, healthOn: Boolean, onRestore: (Boolean) -> Unit,
 
 // ---------------- Settings ----------------
 
-class SettingsActions(
-    val back: () -> Unit,
-    val unit: (SpeedUnit) -> Unit,
-    val theme: (ThemeChoice) -> Unit,
-    val stepGoal: (Int) -> Unit,
-    val backup: () -> Unit,
-    val restore: () -> Unit,
-    val fineRemote: (Boolean) -> Unit,
-    val addStopTile: () -> Unit,
-    val copyLog: () -> Unit,
-    val saveLog: () -> Unit,
-    val clearLog: () -> Unit,
-    val listen: (Boolean) -> Unit,
-    val readErrorCode: () -> Unit,
-    val readAutoMode: () -> Unit,
-    val health: (app.openpad.health.HealthSync) -> Unit,
-    val syncHealth: () -> Unit,
-    val disconnect: () -> Unit,
-    val forget: () -> Unit,
-)
-
 @Composable
-fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActions) {
+fun SettingsScreen(
+    ui: WalkUi, logText: String, c: Controller, onBack: () -> Unit, onHealth: (HealthSync) -> Unit, onBackup: () -> Unit, onRestore: () -> Unit,
+    onAddStopTile: () -> Unit, onCopyLog: () -> Unit, onSaveLog: () -> Unit, onClearLog: () -> Unit,
+) {
     val pal = LocalPal.current
-    // Which read is waiting for confirmation: null, "error" or "auto".
-    var confirmRead by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
-        PageHeader("Settings", a.back)
+        PageHeader("Settings", onBack)
 
         Section("Units")
-        Choices(listOf(SpeedUnit.MPH to "mph · miles", SpeedUnit.KMH to "km/h · km"), ui.unit, a.unit)
+        Choices(listOf(SpeedUnit.MPH to "mph · miles", SpeedUnit.KMH to "km/h · km"), ui.unit) { c.setUnit(it) }
 
         Section("Theme")
-        Choices(listOf(ThemeChoice.AUTO to "Auto", ThemeChoice.OLED to "OLED", ThemeChoice.NAVY to "Navy"), ui.theme, a.theme)
+        Choices(listOf(ThemeChoice.AUTO to "Auto", ThemeChoice.OLED to "OLED", ThemeChoice.NAVY to "Navy"), ui.theme) { c.setTheme(it) }
 
         Section("Daily step goal")
-        Choices(listOf(5000, 8000, 10000, 12000).map { it to NumberFormat.getIntegerInstance().format(it) }, ui.stepGoal, a.stepGoal)
+        Choices(listOf(5000, 8000, 10000, 12000).map { it to NumberFormat.getIntegerInstance().format(it) }, ui.stepGoal) { c.setStepGoal(it) }
 
         Section("Health Connect")
         if (!ui.healthAvailable) {
             Hint("Health Connect isn't available on this phone.")
         } else {
-            Choices(listOf(app.openpad.health.HealthSync.BOTH to "On", app.openpad.health.HealthSync.OUT to "Send only", app.openpad.health.HealthSync.OFF to "Off"),
-                ui.healthSync, a.health)
+            Choices(listOf(HealthSync.BOTH to "On", HealthSync.OUT to "Send only", HealthSync.OFF to "Off"),
+                ui.healthSync, onHealth)
             Hint(when (ui.healthSync) {
-                app.openpad.health.HealthSync.BOTH -> "Walks are saved to Health Connect, and today's steps from all your apps and devices fill the goal bar" +
+                HealthSync.BOTH -> "Walks are saved to Health Connect, and today's steps from all your apps and devices fill the goal bar" +
                     (ui.healthStepsToday?.let { " (${NumberFormat.getIntegerInstance().format(it)} so far)." } ?: ".")
-                app.openpad.health.HealthSync.OUT -> "Each walk is saved to Health Connect (steps, distance, calories, time). The goal bar counts treadmill steps only."
-                app.openpad.health.HealthSync.OFF -> "Nothing is shared. On: send walks and read today's total steps. Send only: send walks."
+                HealthSync.OUT -> "Each walk is saved to Health Connect (steps, distance, calories, time). The goal bar counts treadmill steps only."
+                HealthSync.OFF -> "Nothing is shared. On: send walks and read today's total steps. Send only: send walks."
             } + " Health Connect keeps everything on this phone.", Modifier.padding(top = 6.dp))
-            if (ui.healthSync != app.openpad.health.HealthSync.OFF) {
+            if (ui.healthSync != HealthSync.OFF) {
                 val kg = ui.weightKg
                 Hint(when {
                     !ui.weightAllowed -> "Calories come from the treadmill, which assumes an average weight. Allow OpenPad to read your weight for calories that fit you."
@@ -300,16 +290,16 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
                         (if (ui.unit == SpeedUnit.MPH) "%.0f lb".format(kg / 0.45359237) else "%.1f kg".format(kg)) +
                         ", from Health Connect. Each walk also saves its active calories. Send all past walks redoes older walks with it."
                 }, Modifier.padding(top = 8.dp))
-                if (!ui.weightAllowed) PadButton("Use my weight", { a.health(ui.healthSync) }, Modifier.fillMaxWidth().padding(top = 8.dp))
-                PadButton("Send all past walks", a.syncHealth, Modifier.fillMaxWidth().padding(top = 8.dp))
+                if (!ui.weightAllowed) PadButton("Use my weight", { onHealth(ui.healthSync) }, Modifier.fillMaxWidth().padding(top = 8.dp))
+                PadButton("Send all past walks", { c.syncAllWalks() }, Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
 
         Section("Backup")
         Hint("Save your walks and settings to a file, and put them back on this phone or another. Restoring only adds: walks you already have are kept and never doubled.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            PadButton("Back up…", a.backup, Modifier.weight(1f))
-            PadButton("Restore…", a.restore, Modifier.weight(1f))
+            PadButton("Back up…", onBackup, Modifier.weight(1f))
+            PadButton("Restore…", onRestore, Modifier.weight(1f))
         }
         Hint("The file stays where you save it. Restore also takes a CSV from History.", Modifier.padding(top = 6.dp))
 
@@ -321,31 +311,20 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
             else -> "No treadmill saved."
         })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            PadButton("Disconnect", a.disconnect, Modifier.weight(1f), enabled = ui.wanted || ui.connected)
-            PadButton("Forget", a.forget, Modifier.weight(1f), enabled = ui.hasLastDevice)
+            PadButton("Disconnect", { c.disconnect() }, Modifier.weight(1f), enabled = ui.wanted || ui.connected)
+            PadButton("Forget", { c.forgetDevice() }, Modifier.weight(1f), enabled = ui.hasLastDevice)
         }
-
-        Section("Remote steps")
-        val big = if (ui.unit == SpeedUnit.MPH) "0.5 mph" else "0.8 km/h"
-        val small = "0.1 ${ui.unit.speed}"
-        if (!ui.fineSupported) Hint("Each press of the treadmill's remote changes speed by $big, as set in its firmware. " +
-            "Smaller steps aren't offered: this treadmill puts its own step back when OpenPad changes it.")
-        else Choices(listOf(false to "Normal · $big", true to "Fine · $small"), ui.fineRemote, a.fineRemote)
-        if (ui.fineSupported) Hint(if (ui.fineRemote)
-            "Each press of the treadmill's remote changes speed by $small while OpenPad is connected. The belt may head for the bigger step for a moment before it settles. If presses still jump by $big, your treadmill doesn't report them and this can't work."
-        else "Each press of the treadmill's remote changes speed by $big, as set in its firmware. Fine turns each press into $small while OpenPad is connected.",
-            Modifier.padding(top = 6.dp))
 
         Section("Lock screen STOP")
         Hint("Add a Stop belt button to Quick Settings: swipe down from any app, or on the lock screen, and tap it. No unlock needed, unless your phone blocks Quick Settings while locked.")
-        PadButton("Add to Quick Settings", a.addStopTile, Modifier.fillMaxWidth().padding(top = 8.dp))
+        PadButton("Add to Quick Settings", onAddStopTile, Modifier.fillMaxWidth().padding(top = 8.dp))
 
         Section("Troubleshooting log")
         Hint("Stored only on this phone. It holds connection events and raw treadmill bytes, never personal details. Nothing is sent anywhere unless you share it yourself.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-            PadButton("Copy", a.copyLog, Modifier.weight(1f))
-            PadButton("Save…", a.saveLog, Modifier.weight(1f))
-            PadButton("Clear", a.clearLog, Modifier.weight(1f))
+            PadButton("Copy", onCopyLog, Modifier.weight(1f))
+            PadButton("Save…", onSaveLog, Modifier.weight(1f))
+            PadButton("Clear", onClearLog, Modifier.weight(1f))
         }
         Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(pal.panel)
             .verticalScroll(rememberScrollState(Int.MAX_VALUE)).horizontalScroll(rememberScrollState()).padding(10.dp)) {
@@ -357,25 +336,8 @@ fun SettingsScreen(ui: WalkUi, logText: String, version: String, a: SettingsActi
 
         Section("Developer")
         Hint("Listen-only: records what the treadmill sends on KingSmith's extra Bluetooth services into the log. OpenPad never writes to them. Takes effect on the next connect.")
-        Choices(listOf(false to "Listen: off", true to "Listen: on"), ui.listenPrivate, a.listen)
-        Spacer(Modifier.size(8.dp))
-        PadButton("Read error code (experimental)", { confirmRead = "error" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-        Hint("Sends one read request (72 00 01 05 78) with the belt stopped, and logs the reply. 0 = no fault.", Modifier.padding(top = 6.dp))
-        Spacer(Modifier.size(8.dp))
-        PadButton("Check auto mode (experimental)", { confirmRead = "auto" }, Modifier.fillMaxWidth(), enabled = ui.connected && !ui.running)
-        Hint("Sends one read request (72 00 01 0A 7D) with the belt stopped: does the treadmill report auto mode support, and which mode is it in? Doesn't change anything.", Modifier.padding(top = 6.dp))
-
-        Text("OpenPad $version. No accounts, no analytics. This app has no internet permission.",
+        Choices(listOf(false to "Listen: off", true to "Listen: on"), ui.listenPrivate) { c.setListenPrivate(it) }
+        Text("OpenPad ${BuildConfig.VERSION_NAME}. No accounts, no analytics. This app has no internet permission.",
             color = pal.dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
-    }
-
-    confirmRead?.let { which ->
-        AlertDialog(
-            onDismissRequest = { confirmRead = null },
-            title = { Text(if (which == "auto") "Check auto mode?" else "Read error code?") },
-            text = { Text("Sends KingSmith's unlock handshake (if not sent yet on this connection), then one property read. The belt must be stopped. Neither changes a setting; both were tested on the C2S. Stand clear of the belt.") },
-            confirmButton = { TextButton(onClick = { confirmRead = null; if (which == "auto") a.readAutoMode() else a.readErrorCode() }) { Text("Send once") } },
-            dismissButton = { TextButton(onClick = { confirmRead = null }) { Text("Cancel") } },
-        )
     }
 }

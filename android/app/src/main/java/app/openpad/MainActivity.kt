@@ -1,15 +1,8 @@
 package app.openpad
 
-import androidx.health.connect.client.PermissionController
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import app.openpad.health.Health
-import app.openpad.service.StopTile
-import app.openpad.health.HealthSync
 import android.Manifest
-import android.bluetooth.BluetoothAdapter
 import android.app.StatusBarManager
+import android.bluetooth.BluetoothAdapter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -44,7 +37,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,25 +49,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.openpad.data.BackupException
 import app.openpad.data.MAX_BACKUP_BYTES
+import app.openpad.health.Health
+import app.openpad.health.HealthSync
+import app.openpad.service.StopTile
 import app.openpad.ui.ConnectScreen
 import app.openpad.ui.HistoryScreen
 import app.openpad.ui.OpenPadTheme
 import app.openpad.ui.PadButton
 import app.openpad.ui.RestoreDialog
-import app.openpad.ui.SettingsActions
 import app.openpad.ui.SettingsScreen
-import app.openpad.ui.WalkActions
 import app.openpad.ui.WalkScreen
 import app.openpad.ui.palFor
 import app.openpad.ui.palOf
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 /** Log lines shown in Settings; Copy and Save… get the whole log. */
 private const val LOG_LINES = 100
@@ -195,6 +192,19 @@ class MainActivity : ComponentActivity() {
         return String(bytes)
     }
 
+    /** Android's "save as" dialog; [text] is then written to the file picked there. */
+    @Composable
+    private fun saver(type: String, done: String, failed: String, mode: String = "w", text: suspend () -> String) =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
+            uri ?: return@rememberLauncherForActivityResult
+            controller.scope.launch {
+                runCatching {
+                    val bytes = text().toByteArray()
+                    withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri, mode)!!.use { it.write(bytes) } }
+                }.onSuccess { controller.toast(done) }.onFailure { controller.toast(failed) }
+            }
+        }
+
     private enum class Page { HISTORY, SETTINGS }
 
     @Composable
@@ -202,7 +212,6 @@ class MainActivity : ComponentActivity() {
         val c = controller
         val ui by c.ui.collectAsStateWithLifecycle()
         val pal = palFor(ui.theme)
-        val scope = rememberCoroutineScope()
         var page by rememberSaveable { mutableStateOf<Page?>(null) }
         var toast by remember { mutableStateOf<String?>(null) }
         val view = LocalView.current
@@ -221,29 +230,10 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(overLock) { setShowWhenLocked(overLock) }
         BackHandler(page != null) { page = null }
 
-        val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-            uri ?: return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching { contentResolver.openOutputStream(uri)?.use { it.write(c.csv().toByteArray()) } }
-                    .onSuccess { c.toast("Exported") }.onFailure { c.toast("Export failed") }
-            }
-        }
-        val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-            uri ?: return@rememberLauncherForActivityResult
-            runCatching { contentResolver.openOutputStream(uri)?.use { it.write(c.log.text().toByteArray()) } }
-                .onSuccess { c.toast("Log saved") }.onFailure { c.toast("Couldn't save") }
-        }
-
-        val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-            uri ?: return@rememberLauncherForActivityResult
-            c.scope.launch {
-                runCatching {
-                    val bytes = c.backup().toByteArray()
-                    // "wt": picking an older, longer backup must not leave its end behind.
-                    withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) } }
-                }.onSuccess { c.toast("Backup saved") }.onFailure { c.toast("Backup failed: nothing usable was saved") }
-            }
-        }
+        val saveCsv = saver("text/csv", "Exported", "Export failed") { c.csv() }
+        val saveLog = saver("text/plain", "Log saved", "Couldn't save") { c.log.text() }
+        // "wt": picking an older, longer backup must not leave its end behind.
+        val saveBackup = saver("text/plain", "Backup saved", "Backup failed: nothing usable was saved", mode = "wt") { c.backup() }
         val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri ?: return@rememberLauncherForActivityResult
             c.scope.launch { c.previewRestore { readText(uri) } }
@@ -251,36 +241,11 @@ class MainActivity : ComponentActivity() {
         // Any file type: phones disagree on what a .csv is, and OpenPad checks the file itself.
         val restore = { pickBackup.launch(arrayOf("*/*")) }
 
-        // Made once: a new holder on every recomposition (each BLE packet) would redraw the walk screen.
-        val walkActions = remember {
-            WalkActions(
-                main = c::mainButton,
-                nudge = c::nudge,
-                setTarget = { c.setTarget(it) },
-                preset = c::preset,
-                savePreset = c::savePreset,
-                defaultPreset = c::resetPreset,
-                history = { page = Page.HISTORY },
-                settings = { page = Page.SETTINGS },
-                setLayout = c::setWalkLayout,
-                saveNow = c::saveNow,
-                hold = c::holdWalk,
-                startPlan = c::startPlan,
-                startGoal = c::startGoal,
-                endPlan = { c.endPlan("button") },
-                cancel = c::disconnect,
-            )
-        }
-
         OpenPadTheme(pal) {
             Box(Modifier.fillMaxSize().background(pal.bg).safeDrawingPadding()) {
                 when (page) {
-                    Page.HISTORY -> {
-                        val sessions by c.history.collectAsStateWithLifecycle()
-                        LaunchedEffect(Unit) { c.loadHistory() }
-                        HistoryScreen(sessions, ui.unit, onBack = { page = null }, onDelete = c::deleteSession,
-                            onExport = { saveCsv.launch("openpad-${LocalDate.now()}.csv") }, onRestore = restore)
-                    }
+                    Page.HISTORY -> HistoryScreen(ui.unit, c, onBack = { page = null },
+                        onExport = { saveCsv.launch("openpad-${LocalDate.now()}.csv") }, onRestore = restore)
                     Page.SETTINGS -> {
                         // The latest lines only, rebuilt (off the main thread) when the log has changed.
                         val first = remember { c.log.version to c.log.tail(LOG_LINES) }
@@ -293,51 +258,23 @@ class MainActivity : ComponentActivity() {
                                 if (v != seen) { seen = v; logText = withContext(Dispatchers.Default) { c.log.tail(LOG_LINES) } }
                             }
                         }
-                        // Made once: a new holder on every recomposition would redraw the whole screen.
-                        val actions = remember {
-                            SettingsActions(
-                                back = { page = null },
-                                unit = c::setUnit,
-                                theme = c::setTheme,
-                                stepGoal = c::setStepGoal,
-                                backup = { saveBackup.launch("openpad-backup-${LocalDate.now()}.txt") },
-                                restore = restore,
-                                fineRemote = c::setFineRemote,
-                                addStopTile = ::addStopTile,
-                                copyLog = {
-                                    getSystemService(ClipboardManager::class.java)
-                                        .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))
-                                    c.toast("Log copied")
-                                },
-                                saveLog = { saveLog.launch("openpad-log.txt") },
-                                clearLog = { c.log.clear(); logText = "" },
-                                listen = c::setListenPrivate,
-                                readErrorCode = c::readErrorCode,
-                                readAutoMode = c::readAutoMode,
-                                health = ::chooseHealth,
-                                syncHealth = c::syncAllWalks,
-                                disconnect = c::disconnect,
-                                forget = c::forgetDevice,
-                            )
-                        }
-                        SettingsScreen(ui, logText, BuildConfig.VERSION_NAME, actions)
+                        SettingsScreen(ui, logText, c, onBack = { page = null }, onHealth = { chooseHealth(it) },
+                            onBackup = { saveBackup.launch("openpad-backup-${LocalDate.now()}.txt") }, onRestore = restore,
+                            onAddStopTile = { addStopTile() },
+                            onCopyLog = {
+                                getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("OpenPad log", c.log.text()))
+                                c.toast("Log copied")
+                            },
+                            onSaveLog = { saveLog.launch("openpad-log.txt") },
+                            onClearLog = { c.log.clear(); logText = "" })
                     }
                     null -> if (ui.wanted || ui.connected) {
-                        WalkScreen(ui, walkActions)
+                        WalkScreen(ui, c, onHistory = { page = Page.HISTORY }, onSettings = { page = Page.SETTINGS })
                     } else {
-                        val scanning by c.scanner.scanning.collectAsStateWithLifecycle()
-                        val found by c.scanner.found.collectAsStateWithLifecycle()
-                        val timedOut by c.scanner.timedOut.collectAsStateWithLifecycle()
-                        DisposableEffect(Unit) { onDispose { c.scanner.stop() } }
-                        ConnectScreen(ui, scanning, timedOut, found,
-                            onConnectLast = { withBluetooth { c.connectLast() } },
-                            onScan = { withBluetooth { c.scanner.start() } },
-                            onStopScan = { c.scanner.stop() },
-                            onPick = c::connect,
-                            onDemo = c::startDemo,
-                            onHistory = { page = Page.HISTORY },
-                            onSettings = { page = Page.SETTINGS },
-                            onFinishHeld = c::saveNow)
+                        ConnectScreen(ui, c,
+                            onConnectLast = { withBluetooth { c.connectLast() } }, onScan = { withBluetooth { c.scanner.start() } },
+                            onHistory = { page = Page.HISTORY }, onSettings = { page = Page.SETTINGS })
                     }
                 }
 

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class WalkService : Service() {
     companion object {
@@ -67,17 +68,16 @@ class WalkService : Service() {
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         })
-        nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Safety alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Connection lost or STOP refused while the belt may be moving"
-            enableVibration(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        })
-        nm.createNotificationChannel(NotificationChannel(CH_GOAL, "Walk goals", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "You reached the goal you set for a walk"
-            enableVibration(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        })
+        alertChannel(CH_ALERT, "Safety alerts", "Connection lost or STOP refused while the belt may be moving")
+        alertChannel(CH_GOAL, "Walk goals", "You reached the goal you set for a walk")
     }
+
+    private fun alertChannel(id: String, name: String, about: String) =
+        nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+            description = about
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        })
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Always enter the foreground first: Android requires it within seconds of start.
@@ -112,28 +112,15 @@ class WalkService : Service() {
             }
             launch {
                 controller.notices.collect { (title, text) ->
-                    nm.notify(ID_GOAL, Notification.Builder(this@WalkService, CH_GOAL)
-                        .setSmallIcon(R.drawable.ic_stat)
-                        .setContentTitle(title)
-                        .setContentText(text)
-                        .setVisibility(Notification.VISIBILITY_PUBLIC)
-                        .setContentIntent(openApp)
-                        .setAutoCancel(true)
-                        .setTimeoutAfter(30 * 60_000L)
-                        .build())
+                    nm.notify(ID_GOAL, builder(CH_GOAL, title, text).setAutoCancel(true).setTimeoutAfter(30 * 60_000L).build())
                 }
             }
             launch {
                 controller.ui.map { it.alarm }.distinctUntilChanged().collectLatest { a ->
                     if (a == null) nm.cancel(ID_ALERT)
-                    else nm.notify(ID_ALERT, Notification.Builder(this@WalkService, CH_ALERT)
-                        .setSmallIcon(R.drawable.ic_stat)
-                        .setContentTitle(a.title)
-                        .setContentText(a.text)
+                    else nm.notify(ID_ALERT, builder(CH_ALERT, a.title, a.text)
                         .setStyle(Notification.BigTextStyle().bigText(a.text))
                         .setCategory(Notification.CATEGORY_ALARM)
-                        .setVisibility(Notification.VISIBILITY_PUBLIC)
-                        .setContentIntent(openApp)
                         .setAutoCancel(true)
                         .build())
                 }
@@ -167,9 +154,8 @@ class WalkService : Service() {
     private val disconnectAction by lazy { action("Disconnect", ACTION_DISCONNECT, 4) }
 
     /**
-     * What the walk notification shows. [key] holds what must show at once (speed, state,
-     * controls); [text] (distance, steps) may lag up to 10 s.
-     * [startedAt] is set while the walk time is running: the notification then counts it up itself.
+     * What the walk notification shows. [key] must show at once, [text] may lag up to 10 s.
+     * [startedAt] is set while walking: the notification counts the time up from it by itself.
      */
     private data class Content(val key: Key, val text: String, val startedAt: Long?)
     private data class Key(val title: String, val controls: Boolean, val timing: Boolean)
@@ -192,7 +178,7 @@ class WalkService : Service() {
         // Keep the counter's start steady across updates unless it's off by 2 s or more.
         val startedAt = if (timing) {
             val t = System.currentTimeMillis() - s!!.seconds * 1000L
-            shown?.startedAt?.takeIf { kotlin.math.abs(it - t) < 2000 } ?: t
+            shown?.startedAt?.takeIf { abs(it - t) < 2000 } ?: t
         } else null
         return Content(Key(title, ui.connected && ui.running, timing), text, startedAt)
     }
@@ -202,16 +188,19 @@ class WalkService : Service() {
         shown = v; shownAt = SystemClock.elapsedRealtime()
     }
 
+    /** What every notification here has: shown on the lock screen, a tap opens the app. */
+    private fun builder(channel: String, title: String, text: String) = Notification.Builder(this, channel)
+        .setSmallIcon(R.drawable.ic_stat)
+        .setContentTitle(title)
+        .setContentText(text)
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
+        .setContentIntent(openApp)
+
     private fun build(v: Content): Notification {
-        val b = Notification.Builder(this, CH_WALK)
-            .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(v.key.title)
-            .setContentText(v.text)
+        val b = builder(CH_WALK, v.key.title, v.text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_WORKOUT)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(openApp)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (v.startedAt != null) b.setShowWhen(true).setWhen(v.startedAt).setUsesChronometer(true)
         else b.setShowWhen(false)

@@ -1,7 +1,7 @@
 {
   "name": "OpenPad",
   "short_name": "OpenPad",
-  "description": "Private WalkingPad controller",
+  "description": "WalkingPad connection tester",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,6 +1,5 @@
-// Bluetooth LE connection to an FTMS treadmill (the WalkingPad C2S).
-// Mirrors web/js/ftms.js, plus native-only reliability: GATT op queue,
-// auto-reconnect with backoff, and a lock-screen STOP via the service.
+// Bluetooth LE connection to an FTMS treadmill (the WalkingPad C2S), with auto-reconnect.
+// Mirrors web/js/ftms.js.
 @file:SuppressLint("MissingPermission") // callers check BLUETOOTH_CONNECT first
 
 package app.openpad.ble
@@ -20,19 +19,18 @@ import app.openpad.ftms.ControlResponse
 import app.openpad.ftms.clampSpeed
 import app.openpad.ftms.SpeedRange
 import app.openpad.ftms.Status
-import app.openpad.ftms.Supplement
 import app.openpad.ftms.TreadmillData
 import app.openpad.ftms.Uuids
 import app.openpad.ftms.parseSpeedRange
 import app.openpad.ftms.parseStatus
 import app.openpad.ftms.parseTreadmillData
+import app.openpad.ftms.round2
 import app.openpad.ftms.toHex
+import app.openpad.ftms.u8
 import app.openpad.log.AppLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,11 +38,11 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.sign
 
 enum class Conn { DISCONNECTED, CONNECTING, CONNECTED }
 
@@ -62,7 +60,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     val data: SharedFlow<TreadmillData> = _data.asSharedFlow()
     private val _status = MutableSharedFlow<Status>(extraBufferCapacity = 16)
     val status: SharedFlow<Status> = _status.asSharedFlow()
-    private val _supplement = MutableSharedFlow<ByteArray>(extraBufferCapacity = 16)
 
     /** Debug: subscribe to KingSmith's extra services and log what they send. */
     @Volatile var listenPrivate = false
@@ -90,8 +87,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
     private var retryJob: Job? = null
     private var setupJob: Job? = null
     private var lastDataLog = 0L
-    private var supplementSubscribed = false
-    private var supplementUnlocked = false   // per connection: the C2S ignores reads until unlocked
 
     val cp = ControlPoint(log, write = { bytes -> writeChar(Uuids.CONTROL_POINT, bytes) })
 
@@ -137,8 +132,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         gatt = null
         runCatching { g.close() }
         chars = emptyMap()
-        supplementSubscribed = false
-        supplementUnlocked = false
         setupJob?.cancel()
         gattQueue.failAll()
         cp.failPending("disconnected")
@@ -205,7 +198,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
                     if (ev is Status.ControlLost) scope.launch { runCatching { cp.command(Cmd.requestControl()) } }
                     _status.tryEmit(ev)
                 }
-                Uuids.KS_NOTIFY -> { privateLog("ks.rx", value); _supplement.tryEmit(value) }
+                Uuids.KS_NOTIFY -> privateLog("ks.rx", value)
                 Uuids.VENDOR_NOTIFY -> privateLog("ks.vendor.rx", value)
             }
         }
@@ -227,16 +220,13 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
 
     private suspend fun setup(g: BluetoothGatt) {
         try {
-            val ftms = g.getService(Uuids.FTMS) ?: throw IOException("FTMS service missing")
+            if (g.getService(Uuids.FTMS) == null) throw IOException("FTMS service missing")
             val found = HashMap<UUID, BluetoothGattCharacteristic>()
-            for (u in listOf(Uuids.TREADMILL_DATA, Uuids.CONTROL_POINT, Uuids.MACHINE_STATUS, Uuids.SPEED_RANGE)) {
-                ftms.getCharacteristic(u)?.let { found[u] = it }
-            }
-            g.getService(Uuids.KS_SUPPLEMENT)?.let { s ->
-                s.getCharacteristic(Uuids.KS_NOTIFY)?.let { found[Uuids.KS_NOTIFY] = it }
-                s.getCharacteristic(Uuids.KS_WRITE)?.let { found[Uuids.KS_WRITE] = it }
-            }
-            g.getService(Uuids.VENDOR)?.getCharacteristic(Uuids.VENDOR_NOTIFY)?.let { found[Uuids.VENDOR_NOTIFY] = it }
+            for ((service, uuids) in listOf(
+                Uuids.FTMS to listOf(Uuids.TREADMILL_DATA, Uuids.CONTROL_POINT, Uuids.MACHINE_STATUS, Uuids.SPEED_RANGE),
+                Uuids.KS_SUPPLEMENT to listOf(Uuids.KS_NOTIFY),
+                Uuids.VENDOR to listOf(Uuids.VENDOR_NOTIFY),
+            )) for (u in uuids) g.getService(service)?.getCharacteristic(u)?.let { found[u] = it }
             if (Uuids.TREADMILL_DATA !in found || Uuids.CONTROL_POINT !in found) throw IOException("treadmill data/control point missing")
             chars = found
 
@@ -253,11 +243,11 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             attempt = 0
             lostAt = 0
             _state.value = Conn.CONNECTED
-            log.add("ble.state", "state" to "connected", "ks" to (Uuids.KS_WRITE in found))
+            log.add("ble.state", "state" to "connected", "ks" to (Uuids.KS_NOTIFY in found))
             if (listenPrivate) runCatching { startPrivateListen(g) }.onFailure { log.add("ks.error", "msg" to (it.message ?: "")) }
             runCatching { cp.command(Cmd.requestControl()) }
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (e is CancellationException) throw e
             log.add("ble.error", "during" to "setup", "msg" to (e.message ?: e.javaClass.simpleName))
             if (e.message?.contains("missing") == true) wanted = false // not a treadmill: retrying won't help
             g.disconnect()
@@ -265,10 +255,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         }
     }
 
-    /**
-     * Debug: read device info and subscribe to KingSmith's extra services.
-     * Reads and subscribes only; never writes to them.
-     */
+    /** Debug: read device info and subscribe to KingSmith's extra services. Never writes to them. */
     private suspend fun startPrivateListen(g: BluetoothGatt) {
         g.getService(Uuids.DEVICE_INFO)?.let { s ->
             for ((field, u) in Uuids.DEVICE_INFO_FIELDS) {
@@ -281,7 +268,6 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         for ((u, tag) in listOf(Uuids.KS_NOTIFY to "ks.rx", Uuids.VENDOR_NOTIFY to "ks.vendor.rx")) {
             if (u !in chars) { log.add("ks.unavailable", "which" to tag); continue }
             runCatching { subscribe(u); n++ }.onFailure { log.add("ks.error", "which" to tag, "msg" to (it.message ?: "")) }
-            if (u == Uuids.KS_NOTIFY) supplementSubscribed = true
         }
         if (n > 0) log.add("ks.listening")
     }
@@ -308,9 +294,10 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         gattQueue.run { g.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS }
     }
 
-    suspend fun start() = cp.command(Cmd.start())
     /** Tells the remote's speed changes apart from OpenPad's (fed by Controller, which owns the belt state). */
     val remote = RemoteWatch(log)
+
+    suspend fun start() = cp.command(Cmd.start())
 
     suspend fun setSpeed(kmh: Double): ControlResponse {
         val r = _range.value
@@ -318,12 +305,12 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
         remote.sent(v)
         try { return cp.command(Cmd.setSpeed(v, r)) } catch (e: CommandException) { remote.failed(v); throw e }
     }
+
     suspend fun stop(): String = cp.stop()
 
     // ---------------- Demo mode ----------------
-    // A simulated C2S, driven through the same ControlPoint code as the real
-    // one. It answers like the real treadmill: 1.6–6.4 km/h, stop (08 01)
-    // refused, pause (08 02) accepted, belt ramps instead of jumping.
+    // A simulated C2S behind the same ControlPoint code. Like the real one it does 1.6–6.4 km/h,
+    // refuses stop (08 01) and accepts pause (08 02), and the belt ramps instead of jumping.
 
     @Volatile var demo = false
         private set
@@ -350,7 +337,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
                 delay(1000)
                 // Belt ramps ~0.5 km/h per second, like the real one.
                 val diff = demoTarget - demoSpeed
-                demoSpeed = if (kotlin.math.abs(diff) <= 0.5) demoTarget else demoSpeed + 0.5 * kotlin.math.sign(diff)
+                demoSpeed = if (abs(diff) <= 0.5) demoTarget else demoSpeed + 0.5 * sign(diff)
                 if (demoSpeed > 0) {
                     demoSeconds++
                     demoMeters += demoSpeed / 3.6
@@ -358,7 +345,7 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
                     demoSteps += 1.0 + demoSpeed * 0.2
                 }
                 _data.tryEmit(TreadmillData(
-                    speed = app.openpad.ftms.round2(demoSpeed), distance = demoMeters.toInt(), energy = demoKcal.toInt(),
+                    speed = round2(demoSpeed), distance = demoMeters.toInt(), energy = demoKcal.toInt(),
                     elapsed = demoSeconds, steps = demoSteps.toInt(),
                 ))
             }
@@ -378,13 +365,13 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
 
     private fun demoWrite(u: UUID, bytes: ByteArray) {
         if (u != Uuids.CONTROL_POINT) throw IOException("not available in demo")
-        val op = bytes[0].toInt() and 0xff
+        val op = bytes.u8(0)
         val r = _range.value ?: SpeedRange.DEFAULT
         val result = when (op) {
             0x00 -> 1
             0x07 -> { if (demoTarget == 0.0) demoTarget = r.min; _status.tryEmit(Status.Started); 1 }
             0x02 -> if (bytes.size >= 3) {
-                demoTarget = app.openpad.ftms.clampSpeed((((bytes[1].toInt() and 0xff) or ((bytes[2].toInt() and 0xff) shl 8)) / 100.0), r); 1
+                demoTarget = clampSpeed((bytes.u8(1) or (bytes.u8(2) shl 8)) / 100.0, r); 1
             } else 3
             0x08 -> when (bytes.getOrNull(1)?.toInt()) {
                 2 -> { demoTarget = 0.0; demoSpeed = 0.0; _status.tryEmit(Status.Paused); 1 } // pause: accepted, belt stops
@@ -394,55 +381,5 @@ class Treadmill(private val context: Context, private val log: AppLog, private v
             else -> 2
         }
         scope.launch { delay(40); cp.onResponse(byteArrayOf(0x80.toByte(), op.toByte(), result.toByte())) }
-    }
-
-    val supplementAvailable get() = Uuids.KS_WRITE in chars && Uuids.KS_NOTIFY in chars
-
-    /**
-     * Experimental: one KingSmith property READ (see Supplement). Returns the
-     * reply as hex, or null if the treadmill doesn't answer within 2 s.
-     */
-    /** Experimental: the unlock handshake (see Supplement.unlock). Returns the reply, or null after 2 s. */
-    suspend fun unlock(): ByteArray? {
-        if (!supplementAvailable) throw IOException("supplement service not found")
-        val name = deviceName ?: throw IOException("no device name")
-        if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
-        val bytes = Supplement.unlock(name, kotlin.random.Random.nextInt(255))
-        log.add("ks.tx", "hex" to bytes.toHex(), "cmd" to "unlock")
-        val result = coroutineScope {
-            val wait = async(start = CoroutineStart.UNDISPATCHED) {
-                withTimeoutOrNull(2000) { _supplement.first { (it.firstOrNull()?.toInt()?.and(0xff)) == Supplement.SYSTEM } }
-            }
-            writeChar(Uuids.KS_WRITE, bytes)
-            wait.await()
-        }
-        log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
-            "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false),
-            "accepted" to (result?.let { Supplement.unlockAccepted(it) }))
-        if (result != null && Supplement.unlockAccepted(result) == true) supplementUnlocked = true
-        return result
-    }
-
-    suspend fun readProperty(id: Int): ByteArray? {
-        if (!supplementAvailable) throw IOException("supplement service not found")
-        if (!supplementSubscribed) { subscribe(Uuids.KS_NOTIFY); supplementSubscribed = true }
-        // The C2S answers reads only after the unlock handshake (verified 2026-12-07).
-        if (!supplementUnlocked) {
-            val u = unlock() ?: throw IOException("no reply to unlock")
-            if (Supplement.unlockAccepted(u) != true) throw IOException("unlock refused: ${u.toHex()}")
-        }
-        val bytes = Supplement.readProperty(id)
-        log.add("ks.tx", "hex" to bytes.toHex(), "prop" to (Supplement.PROPERTIES[id] ?: "?"))
-        val result = coroutineScope {
-            // UNDISPATCHED: the reply collector is subscribed before the write goes out.
-            val wait = async(start = CoroutineStart.UNDISPATCHED) {
-                withTimeoutOrNull(2000) { _supplement.first { (it.firstOrNull()?.toInt()?.and(0xff)) == Supplement.PROPERTY } }
-            }
-            writeChar(Uuids.KS_WRITE, bytes)
-            wait.await()
-        }
-        log.add(if (result == null) "ks.noreply" else "ks.reply", "hex" to (result?.toHex() ?: ""),
-            "checksum" to (result?.let { Supplement.checksumOk(it) } ?: false))
-        return result
     }
 }

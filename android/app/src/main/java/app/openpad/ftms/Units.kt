@@ -1,5 +1,4 @@
-// Display units. The treadmill always speaks km/h (FTMS), so speeds are
-// stored and sent in km/h and only converted for display. Mirrors web/js/units.js.
+// Display units. The treadmill speaks km/h; speeds are converted only for display.
 package app.openpad.ftms
 
 enum class SpeedUnit(val speed: String, val dist: String) {
@@ -21,10 +20,7 @@ fun fmtTime(seconds: Int?): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, x) else "%d:%02d".format(m, x)
 }
 
-/**
- * Speeds to mark on the speed rail, in the display unit: every 0.5 mph or every
- * 1 km/h that falls inside the treadmill's range (1, 1.5 … 4 mph on a C2S).
- */
+/** Speeds to mark on the rail, in the display unit: every 0.5 mph or 1 km/h inside the treadmill's range. */
 fun railMarks(range: SpeedRange, u: SpeedUnit): List<Double> {
     val every = if (u == SpeedUnit.MPH) 0.5 else 1.0
     // Allow half a display step of slack: the C2S tops out at 6.4 km/h, which shows as 4.0 mph.
@@ -34,11 +30,7 @@ fun railMarks(range: SpeedRange, u: SpeedUnit): List<Double> {
     return buildList { while (v <= hi) { add(Math.round(v * 10) / 10.0); v += every } }
 }
 
-/**
- * One step up/down in the user's unit (0.1 mph or 0.1 km/h), snapped to what
- * the treadmill accepts. Always moves at least one device step so repeated
- * taps never get stuck on a rounding boundary.
- */
+/** One step (0.1 mph or 0.1 km/h) as the treadmill accepts it: at least one device step, so taps never get stuck on rounding. */
 fun stepSpeed(kmh: Double, dir: Int, u: SpeedUnit, range: SpeedRange?): Double {
     val r = range ?: SpeedRange.DEFAULT
     if (u != SpeedUnit.MPH) return clampSpeed(kmh + dir * r.step, r)

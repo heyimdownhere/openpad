@@ -1,6 +1,5 @@
-// FTMS Control Point command layer: send a command, wait for its response.
-// No Android types: the transport is a suspend `write` function, so the
-// STOP logic is unit-tested on the JVM. Mirrors command()/stop() in web/js/ftms.js.
+// FTMS Control Point: send a command, wait for its response. The transport is a suspend `write`
+// function, so STOP is unit-tested on the JVM. Mirrors command()/stop() in web/js/ftms.js.
 package app.openpad.ble
 
 import app.openpad.ftms.Cmd
@@ -8,6 +7,7 @@ import app.openpad.ftms.ControlResponse
 import app.openpad.ftms.Op
 import app.openpad.ftms.parseControlResponse
 import app.openpad.ftms.toHex
+import app.openpad.ftms.u8
 import app.openpad.log.AppLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
@@ -28,17 +28,12 @@ class ControlPoint(
     private var pending: Pending? = null
     private var gen = 0
 
-    /**
-     * Send a command and wait for its response. Commands are serialized,
-     * except [urgent] ones (STOP), which cancel whatever is waiting and go
-     * out immediately.
-     */
+    /** Send a command and wait for its response, one at a time. [urgent] (STOP) drops what's waiting and goes at once. */
     suspend fun command(bytes: ByteArray, urgent: Boolean = false): ControlResponse {
         if (urgent) {
             synchronized(lock) {
                 gen++ // everything still queued is dropped
-                pending?.done?.completeExceptionally(CommandException("superseded"))
-                pending = null
+                failPending("superseded")
             }
             return send(bytes)
         }
@@ -50,7 +45,7 @@ class ControlPoint(
     }
 
     private suspend fun send(bytes: ByteArray): ControlResponse {
-        val opcode = bytes[0].toInt() and 0xff
+        val opcode = bytes.u8(0)
         val me = Pending(opcode, CompletableDeferred())
         synchronized(lock) { pending = me }
         log.add("ftms.tx", "hex" to bytes.toHex(), "action" to Op.name(opcode))
@@ -94,24 +89,22 @@ class ControlPoint(
     }
 
     /**
-     * Stop the belt, trying every way FTMS allows until one is accepted.
-     * The C2S always refuses stop (08 01) with "not permitted", even with
-     * control, but accepts pause (08 02) and the belt halts. So pause goes
-     * first; the others remain as fallbacks for other firmware.
-     * Returns the method that worked; throws only if all failed.
+     * Stop the belt, trying every way FTMS allows until one is accepted. The C2S always refuses
+     * stop (08 01), even with control, but halts on pause (08 02), so pause goes first; the rest
+     * are for other firmware. Returns the method that worked; throws only if all failed.
      */
     suspend fun stop(): String {
-        val attempts: List<Pair<String, suspend () -> Unit>> = listOf(
-            "pause" to { command(Cmd.pause(), urgent = true) },
-            "stop" to { command(Cmd.stop(), urgent = true) },
-            "control+pause" to { command(Cmd.requestControl(), urgent = true); command(Cmd.pause(), urgent = true) },
-            "control+stop" to { command(Cmd.requestControl(), urgent = true); command(Cmd.stop(), urgent = true) },
-            "bare-stop" to { command(byteArrayOf(Op.STOP_PAUSE.toByte()), urgent = true) },
+        val attempts = listOf(
+            "pause" to listOf(Cmd.pause()),
+            "stop" to listOf(Cmd.stop()),
+            "control+pause" to listOf(Cmd.requestControl(), Cmd.pause()),
+            "control+stop" to listOf(Cmd.requestControl(), Cmd.stop()),
+            "bare-stop" to listOf(byteArrayOf(Op.STOP_PAUSE.toByte())),
         )
         var last: Exception? = null
-        for ((method, run) in attempts) {
+        for ((method, commands) in attempts) {
             try {
-                run()
+                for (c in commands) command(c, urgent = true)
                 log.add("stop.ok", "method" to method)
                 return method
             } catch (e: CommandException) {

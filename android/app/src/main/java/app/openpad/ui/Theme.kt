@@ -1,4 +1,4 @@
-// Two palettes, matching the web app and the chosen mockups:
+// Two palettes, as in the chosen mockups:
 // OLED (dark mode) and Navy & amber (non-dark mode). Auto follows the system.
 package app.openpad.ui
 

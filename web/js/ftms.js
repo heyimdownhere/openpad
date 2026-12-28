@@ -1,13 +1,11 @@
 // Web Bluetooth connection to an FTMS treadmill.
-// Emits: 'state' {state}, 'data' {...reading}, 'status' {...event}, 'range' {...}
+// Emits: 'state' {state}, 'data' {...reading}, 'status' {...event}, 'gaveup'
 import { UUID, OP, cmd, toHex, parseTreadmillData, parseSpeedRange, parseControlResponse, parseStatus, clampSpeed } from './parse.js';
 import { RemoteWatch } from './remote.js';
 
 const CMD_TIMEOUT = 3000;
 
-// KingSmith's extra GATT services on the C2S (from the phone's GATT cache).
-// Listen-only debug use: the web app never writes to them.
-// See docs/private-channel.md.
+// KingSmith's extra services, for listen-only debugging. See docs/private-channel.md.
 export const KS = {
   service: '24e2521c-f63b-48ed-85be-c5330a00fdf7',  // "FTMS supplement"
   notify: '24e2521c-f63b-48ed-85be-c5330b00fdf7',   // replies + events (notify)
@@ -19,6 +17,7 @@ const BACKOFF = [1000, 2000, 4000, 8000, 15000];
 /** Stop retrying this long after the link drops, unless the belt was moving. */
 const GIVE_UP_MS = 60000;
 const ACTIONS = { [OP.requestControl]: 'control', [OP.setSpeed]: 'speed', [OP.start]: 'start', [OP.stopPause]: 'stop', [OP.reset]: 'reset' };
+const action = (opcode) => ACTIONS[opcode] || 'other';
 
 export class Treadmill extends EventTarget {
   constructor(log) {
@@ -30,6 +29,7 @@ export class Treadmill extends EventTarget {
     this.chars = {};
     this.pending = null; // { opcode, resolve, reject, timer }
     this.queue = Promise.resolve();
+    this.gen = 0; // goes up with every STOP: older queued commands are dropped
     this.wanted = false; // user wants to be connected (drives auto-reconnect)
     this.attempt = 0;
     this.lostAt = 0; // when the link dropped; 0 while connected
@@ -89,7 +89,7 @@ export class Treadmill extends EventTarget {
 
       if (range) {
         this.range = parseSpeedRange(await range.readValue());
-        if (this.range) { this.log.add('ble.range', this.range); this.emit('range', this.range); }
+        if (this.range) this.log.add('ble.range', this.range);
       }
       cp.addEventListener('characteristicvaluechanged', (e) => this.onResponse(e.target.value));
       data.addEventListener('characteristicvaluechanged', (e) => {
@@ -117,10 +117,7 @@ export class Treadmill extends EventTarget {
     }
   }
 
-  /**
-   * Debug: passively record what the treadmill sends on KingSmith's private
-   * channel, plus device info. Reads and subscribes only, never writes.
-   */
+  /** Debug: read device info and record what KingSmith's extra services send. Never writes to them. */
   async startPrivateListen(server) {
     const dec = new TextDecoder();
     const info = await server.getPrimaryService(DEVICE_INFO.service).catch(() => null);
@@ -142,12 +139,10 @@ export class Treadmill extends EventTarget {
         if (hex === last) { if (++repeats % 20) return; this.log.add(tag + '.repeat', { count: repeats }); return; }
         last = hex; repeats = 0;
         this.log.add(tag, { hex, len: e.target.value.byteLength });
-        this.emit('private', { hex });
       });
       await ch.startNotifications().then(() => n++).catch((e) => this.log.add('ks.error', { which: tag, msg: e.message }));
     }
-    if (!n) return;
-    this.log.add('ks.listening');
+    if (n) this.log.add('ks.listening');
   }
 
   disconnect() {
@@ -157,7 +152,7 @@ export class Treadmill extends EventTarget {
   }
 
   onDisconnect() {
-    if (this.pending) { clearTimeout(this.pending.timer); this.pending.reject(new Error('disconnected')); this.pending = null; }
+    this.failPending('disconnected');
     this.chars = {};
     this.setState('disconnected');
     if (!this.wanted || !this.device) return;
@@ -192,30 +187,30 @@ export class Treadmill extends EventTarget {
     res.ok ? p.resolve(res) : p.reject(Object.assign(new Error(res.text), { res }));
   }
 
-  /**
-   * Send a control-point command and wait for its response. Commands are
-   * serialized, except `urgent` ones (STOP), which cancel whatever is waiting
-   * and go out immediately.
-   */
+  /** Fail the command in flight, if any. */
+  failPending(reason) {
+    if (!this.pending) return;
+    clearTimeout(this.pending.timer);
+    this.pending.reject(new Error(reason));
+    this.pending = null;
+  }
+
+  /** Send a control-point command and wait for its response, one at a time. urgent (STOP) drops what's waiting and goes at once. */
   command(bytes, { urgent = false } = {}) {
     if (urgent) {
-      this.gen = (this.gen || 0) + 1; // drop everything still queued
-      if (this.pending) {
-        clearTimeout(this.pending.timer);
-        this.pending.reject(new Error('superseded'));
-        this.pending = null;
-      }
+      this.gen++;
+      this.failPending('superseded');
     }
-    const gen = this.gen || 0;
+    const gen = this.gen;
     const run = () => new Promise((resolve, reject) => {
       const cp = this.chars.cp;
       if (!cp) return reject(new Error('not connected'));
-      if (!urgent && gen !== (this.gen || 0)) return reject(new Error('cancelled by stop'));
+      if (!urgent && gen !== this.gen) return reject(new Error('cancelled by stop'));
       const opcode = bytes[0];
-      this.log.add('ftms.tx', { hex: toHex(bytes), action: ACTIONS[opcode] || 'other' });
+      this.log.add('ftms.tx', { hex: toHex(bytes), action: action(opcode) });
       const timer = setTimeout(() => {
         this.pending = null;
-        this.log.add('ftms.timeout', { action: ACTIONS[opcode] || 'other' });
+        this.log.add('ftms.timeout', { action: action(opcode) });
         reject(new Error('no response'));
       }, CMD_TIMEOUT);
       this.pending = { opcode, resolve, reject, timer };
@@ -235,24 +230,22 @@ export class Treadmill extends EventTarget {
   start() { return this.command(cmd.start()); }
 
   /**
-   * Stop the belt, trying every way FTMS allows until one is accepted.
-   * The C2S always refuses stop (08 01) with "not permitted", even with
-   * control, but accepts pause (08 02) and the belt halts. So pause goes
-   * first; the others remain as fallbacks for other firmware.
-   * Resolves with the method that worked; rejects only if all failed.
+   * Stop the belt, trying every way FTMS allows until one is accepted. The C2S always refuses
+   * stop (08 01), even with control, but halts on pause (08 02), so pause goes first; the rest
+   * are for other firmware. Resolves with the method that worked; rejects only if all failed.
    */
   async stop() {
     const attempts = [
-      ['pause', () => this.command(cmd.pause(), { urgent: true })],
-      ['stop', () => this.command(cmd.stop(), { urgent: true })],
-      ['control+pause', async () => { await this.command(cmd.requestControl(), { urgent: true }); return this.command(cmd.pause(), { urgent: true }); }],
-      ['control+stop', async () => { await this.command(cmd.requestControl(), { urgent: true }); return this.command(cmd.stop(), { urgent: true }); }],
-      ['bare-stop', () => this.command(Uint8Array.of(0x08), { urgent: true })],
+      ['pause', cmd.pause()],
+      ['stop', cmd.stop()],
+      ['control+pause', cmd.requestControl(), cmd.pause()],
+      ['control+stop', cmd.requestControl(), cmd.stop()],
+      ['bare-stop', Uint8Array.of(OP.stopPause)],
     ];
     let last;
-    for (const [method, run] of attempts) {
+    for (const [method, ...commands] of attempts) {
       try {
-        await run();
+        for (const c of commands) await this.command(c, { urgent: true });
         this.log.add('stop.ok', { method });
         return method;
       } catch (e) {
@@ -260,8 +253,9 @@ export class Treadmill extends EventTarget {
         this.log.add('stop.fail', { method, msg: e.message });
       }
     }
-    throw last || new Error('stop failed');
+    throw last;
   }
+
   setSpeed(kmh) {
     const v = clampSpeed(kmh, this.range);
     this.remote.sent(v);

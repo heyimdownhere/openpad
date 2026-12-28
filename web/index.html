@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#000000">
-<title>OpenPad</title>
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<title>OpenPad connection tester</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/app.css">
@@ -16,208 +17,61 @@
 <link rel="modulepreload" href="js/remote.js">
 <link rel="modulepreload" href="js/units.js">
 <link rel="modulepreload" href="js/log.js">
-<link rel="modulepreload" href="js/session.js">
-<link rel="modulepreload" href="js/store.js">
-<link rel="modulepreload" href="js/plan.js">
-<link rel="modulepreload" href="js/goal.js">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
-
-<!-- Connect -->
-<section id="v-connect" class="view connect">
-  <div class="brand"><img src="icon.svg" alt="" width="72" height="72"><h1>OpenPad</h1></div>
-  <div id="held" class="paused" hidden>
-    <div class="grow"><b>Walk paused</b><span class="hint">Connect and start the belt to carry on</span></div>
-    <button id="b-finish-held" class="btn">Finish</button>
-  </div>
-  <button id="b-connect" class="btn primary huge">Connect treadmill</button>
-  <p id="connect-hint" class="hint">Close KS Fit first: the treadmill accepts one connection at a time.</p>
-  <p id="no-bt" class="hint warn" hidden>Bluetooth isn't available here. Open this page in <b>Chrome on Android</b>, over HTTPS or localhost.</p>
-  <nav class="foot"><button class="link" data-go="history">History</button><button class="link" data-go="settings">Settings</button></nav>
-</section>
-
-<!-- Walk -->
-<section id="v-walk" class="view walk" hidden>
-  <header class="bar">
-    <span class="conn"><i id="dot" class="dot"></i><span id="conn-text">Connected</span></span>
-    <span class="spacer"></span>
-    <button id="b-plans" class="btn pill" aria-label="Plans and goals for this walk">Plans</button>
-    <button class="icon" data-go="history" aria-label="History">☰</button>
-    <button class="icon" data-go="settings" aria-label="Settings">⚙</button>
+<main>
+  <header>
+    <i id="dot" class="dot"></i>
+    <h1 id="conn-text">Not connected</h1>
+    <button id="b-connect" class="btn">Connect</button>
   </header>
+  <p id="no-bt" class="warn" hidden>Bluetooth isn't available here. Open this page in <b>Chrome on Android</b>, over HTTPS or localhost.</p>
 
-  <div class="main">
-    <div class="left">
-      <div class="hero">
-        <div class="speed" id="speed">0.0</div>
-        <div class="unit"><span id="u-speed">mph</span> · <span id="state">Stopped</span></div>
-      </div>
-      <div class="tiles">
-        <div class="tile"><span>Distance</span><b><span id="dist">0.00</span> <span id="u-dist">mi</span></b></div>
-        <div class="tile"><span>Time</span><b id="time">0:00</b></div>
-        <div class="tile" id="kcal-box"><span>Calories</span><b id="kcal">0</b></div>
-        <div class="tile" id="steps-box"><span>Steps</span><b id="steps">0</b></div>
-      </div>
+  <section class="hero">
+    <div><span id="speed" class="speed">0.0</span> mph</div>
+    <div id="state" class="hint">Stopped</div>
+  </section>
+
+  <dl class="readings">
+    <div><dt>Distance</dt><dd id="distance">–</dd></div>
+    <div><dt>Time</dt><dd id="elapsed">–</dd></div>
+    <div><dt>Energy</dt><dd id="energy">–</dd></div>
+    <div><dt>Steps</dt><dd id="steps">–</dd></div>
+  </dl>
+
+  <form id="speed-form">
+    <label for="mph">Set speed in mph <span id="range" class="hint"></span></label>
+    <div class="row">
+      <button type="button" id="b-down" class="btn step" aria-label="Slower">−</button>
+      <input id="mph" type="number" inputmode="decimal" step="any" min="0" autocomplete="off">
+      <button type="button" id="b-up" class="btn step" aria-label="Faster">+</button>
+      <button id="b-set" class="btn">Set</button>
     </div>
-    <div class="rail">
-      <button id="b-up" class="btn step" aria-label="Faster">+</button>
-      <div id="slider" class="slider" role="slider" tabindex="0" aria-label="Speed" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0">
-        <div id="fill" class="fill"></div>
-        <div id="thumb" class="thumb"></div>
-        <span id="s-max" class="lim top">6.0</span>
-        <span id="s-target" class="lim bottom">–</span>
-      </div>
-      <button id="b-down" class="btn step" aria-label="Slower">−</button>
+  </form>
+
+  <section class="log">
+    <h2>Log</h2>
+    <pre id="log-view" tabindex="0" aria-label="Log"></pre>
+    <div class="row">
+      <button id="b-log-copy" class="btn">Copy</button>
+      <button id="b-log-save" class="btn">Download</button>
+      <button id="b-log-clear" class="btn">Clear</button>
     </div>
-  </div>
+    <label class="listen"><input type="checkbox" id="listen"> Also record KingSmith's extra Bluetooth services</label>
+    <p class="hint">Listen-only: OpenPad never writes to them. Disconnect and connect again after changing it.</p>
+    <p class="hint">The log stays on this phone, with Bluetooth addresses masked. OpenPad <span id="ver"></span>.</p>
+  </section>
 
-  <div id="paused" class="paused" hidden>
-    <div class="grow"><b id="paused-title">Belt stopped</b><span id="paused-text" class="hint">Saves to History in 1:00</span></div>
-    <button id="b-hold" class="btn" aria-label="Pause this walk: don't save it, so you can carry on later">Pause</button>
-    <button id="b-finish" class="btn" aria-label="Finish and save this walk now">Finish</button>
-  </div>
+  <div class="main-button"><button id="b-main" class="btn huge go">START</button></div>
+</main>
 
-  <div id="plan" class="paused plan" hidden>
-    <div class="grow">
-      <span id="plan-title" class="label"></span>
-      <b id="plan-now"></b>
-      <span id="plan-next" class="hint"></span>
-    </div>
-    <button id="b-plan-end" class="btn" aria-label="End the plan and keep walking at this speed">End</button>
-    <div class="bar-track"><div id="plan-fill"></div></div>
-  </div>
-
-  <div id="goal" class="paused plan" hidden>
-    <div class="grow">
-      <span id="goal-title" class="label"></span>
-      <b id="goal-now"></b>
-      <span id="goal-next" class="hint"></span>
-    </div>
-    <button id="b-goal-end" class="btn" aria-label="End the goal and keep walking at this speed">End</button>
-    <div class="bar-track"><div id="goal-fill"></div></div>
-  </div>
-
-  <div class="presets" id="presets">
-    <button class="btn preset" data-i="0"></button>
-    <button class="btn preset" data-i="1"></button>
-    <button class="btn preset" data-i="2"></button>
-  </div>
-
-  <button id="b-main" class="btn go huge">START</button>
-</section>
-
-<!-- History -->
-<section id="v-history" class="view page" hidden>
-  <header class="bar"><button class="icon" data-back aria-label="Back">←</button><h2>History</h2></header>
-  <div class="totals">
-    <div><span>Today</span><b id="t-day">–</b></div>
-    <div><span>This week</span><b id="t-week">–</b></div>
-  </div>
-  <ul id="list" class="list"></ul>
-  <p id="empty" class="hint">No walks yet.</p>
-  <button id="b-csv" class="btn">Export CSV</button>
-</section>
-
-<!-- Settings -->
-<section id="v-settings" class="view page" hidden>
-  <header class="bar"><button class="icon" data-back aria-label="Back">←</button><h2>Settings</h2></header>
-  <h3>Troubleshooting log</h3>
-  <p class="hint">Stored only on this phone. It holds connection events and raw treadmill bytes, never personal details. Nothing is sent anywhere unless you share it yourself.</p>
-  <div class="row">
-    <button id="b-log-copy" class="btn">Copy</button>
-    <button id="b-log-dl" class="btn">Download</button>
-    <button id="b-log-clear" class="btn">Clear</button>
-  </div>
-  <pre id="log-view" class="log"></pre>
-  <h3>Developer</h3>
-  <p class="hint">Records what the treadmill sends on KingSmith's extra Bluetooth services into the log above. Listen-only: OpenPad never writes to them. Takes effect on the next connect (tap Connect and pick the treadmill again).</p>
-  <div class="row"><button id="b-listen" class="btn">Listen to private channel: OFF</button></div>
-  <h3>Units</h3>
-  <div class="row" id="unit-row">
-    <button class="btn" data-unit="mph">mph · miles</button>
-    <button class="btn" data-unit="kmh">km/h · km</button>
-  </div>
-  <h3>Theme</h3>
-  <div class="row" id="theme-row">
-    <button class="btn" data-theme="auto">Auto</button>
-    <button class="btn" data-theme="oled">OLED</button>
-    <button class="btn" data-theme="navy">Navy</button>
-  </div>
-  <h3>Remote steps</h3>
-  <div class="row" id="fine-row">
-    <button class="btn" data-fine="0"></button>
-    <button class="btn" data-fine="1"></button>
-  </div>
-  <p id="fine-hint" class="hint"></p>
-  <h3>Treadmill</h3>
-  <p id="dev-info" class="hint">Not connected.</p>
-  <button id="b-disconnect" class="btn">Disconnect</button>
-  <p class="hint small">OpenPad <span id="ver"></span>. No accounts, no analytics, no network access.</p>
-</section>
-
-<div id="banner" class="banner" hidden>
-  <b id="banner-title">Connection lost</b>
-  <p id="banner-text">The belt may still be moving. Use the remote or the treadmill's button to stop it.</p>
+<div id="banner" class="banner" role="alert" hidden>
+  <b id="banner-title"></b>
+  <p id="banner-text"></p>
   <p id="banner-sub" class="small">Reconnecting…</p>
   <button id="b-banner" class="btn">Dismiss</button>
 </div>
-<dialog id="sheet" class="sheet">
-  <form method="dialog">
-    <h2>Edit preset <span id="e-num"></span></h2>
-    <p class="hint">Long-press any preset to change it. Saved on this phone only.</p>
-    <div class="editor">
-      <button type="button" id="e-down" class="btn step" aria-label="Lower by 0.1">−</button>
-      <div><b id="e-val">0.0</b><span id="e-unit">mph</span></div>
-      <button type="button" id="e-up" class="btn step" aria-label="Raise by 0.1">+</button>
-    </div>
-    <div class="row">
-      <button type="button" id="e-reset" class="btn">Reset</button>
-      <button value="save" class="btn accent">Save</button>
-    </div>
-  </form>
-</dialog>
-<dialog id="plan-sheet" class="sheet">
-  <form method="dialog">
-    <h2>Walk to a goal</h2>
-    <div class="plan-list"><button type="button" id="b-goal" class="btn"><span class="top"><span>Distance</span></span><small>At your goal the belt stops, or OpenPad just tells you</small></button></div>
-    <h2>Hands-free plans</h2>
-    <p class="hint">OpenPad changes the speed for you and stops the belt at the end. STOP, − / +, the rail or a preset take back control.</p>
-    <p id="plan-speeds" class="hint small"></p>
-    <div id="plan-list" class="plan-list"></div>
-    <button class="btn">Cancel</button>
-  </form>
-</dialog>
-<dialog id="goal-sheet" class="sheet">
-  <form method="dialog">
-    <h2>Walk to a goal</h2>
-    <div class="editor">
-      <button type="button" id="g-down" class="btn step" aria-label="Shorter">−</button>
-      <div><b id="g-val">1.0</b><span id="g-unit">miles</span></div>
-      <button type="button" id="g-up" class="btn step" aria-label="Longer">+</button>
-    </div>
-    <p id="g-walked" class="hint" hidden></p>
-    <p class="hint">When you get there</p>
-    <div class="row" id="g-stop">
-      <button type="button" class="btn" data-stop="1">Stop the belt</button>
-      <button type="button" class="btn" data-stop="0">Just tell me</button>
-    </div>
-    <div id="g-start-at">
-      <p id="g-start-label" class="hint">Start at (mph)</p>
-      <div class="row" id="g-presets">
-        <button type="button" class="btn" data-i="0"></button>
-        <button type="button" class="btn" data-i="1"></button>
-        <button type="button" class="btn" data-i="2"></button>
-      </div>
-    </div>
-    <p id="g-keeps" class="hint" hidden>The belt keeps its speed.</p>
-    <p class="hint small">STOP, a speed change or the remote ends the goal.</p>
-    <div class="row">
-      <button class="btn">Cancel</button>
-      <button type="button" id="g-go" class="btn accent">Start belt</button>
-    </div>
-  </form>
-</dialog>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>
