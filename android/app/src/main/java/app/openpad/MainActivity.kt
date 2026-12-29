@@ -192,15 +192,18 @@ class MainActivity : ComponentActivity() {
         return String(bytes)
     }
 
-    /** Android's "save as" dialog; [text] is then written to the file picked there. */
+    /**
+     * Android's "save as" dialog; [text] is then written to the file picked there.
+     * "wt": picking an older, longer file must not leave its end behind.
+     */
     @Composable
-    private fun saver(type: String, done: String, failed: String, mode: String = "w", text: suspend () -> String) =
+    private fun saver(type: String, done: String, failed: String, text: suspend () -> String) =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { uri ->
             uri ?: return@rememberLauncherForActivityResult
             controller.scope.launch {
                 runCatching {
                     val bytes = text().toByteArray()
-                    withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri, mode)!!.use { it.write(bytes) } }
+                    withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) } }
                 }.onSuccess { controller.toast(done) }.onFailure { controller.toast(failed) }
             }
         }
@@ -232,8 +235,7 @@ class MainActivity : ComponentActivity() {
 
         val saveCsv = saver("text/csv", "Exported", "Export failed") { c.csv() }
         val saveLog = saver("text/plain", "Log saved", "Couldn't save") { c.log.text() }
-        // "wt": picking an older, longer backup must not leave its end behind.
-        val saveBackup = saver("text/plain", "Backup saved", "Backup failed: nothing usable was saved", mode = "wt") { c.backup() }
+        val saveBackup = saver("text/plain", "Backup saved", "Backup failed: nothing usable was saved") { c.backup() }
         val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri ?: return@rememberLauncherForActivityResult
             c.scope.launch { c.previewRestore { readText(uri) } }
