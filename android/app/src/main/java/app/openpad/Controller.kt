@@ -330,7 +330,7 @@ class Controller(private val app: Application) {
             if (goalRunner.goal?.stop == true && tm.wanted) _notices.tryEmit("Goal ended: connection lost" to "OpenPad won't stop the belt at your goal.")
             endPlan("link")
         }
-        if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); if (!tracker.held) tracker.end() }
+        if (state == Conn.DISCONNECTED && !tm.wanted) { speed = 0.0; target = null; startedAt = 0; reading = Reading(); if (!tracker.held || sessionIsDemo) tracker.end() } // a paused demo must not swallow the next real walk
         refresh()
     }
 
@@ -394,6 +394,11 @@ class Controller(private val app: Application) {
 
     /** Try the app without a treadmill: a simulated C2S. Walks aren't saved. */
     fun startDemo() {
+        // The demo's distance must never end up in a real walk that's still open.
+        if (tracker.active && !sessionIsDemo) {
+            if (tracker.held) return toast("Finish your paused walk before trying the demo")
+            tracker.end()
+        }
         scanner.stop()
         speed = 0.0; target = null; reading = Reading(); lastSummary = null; alarm = null
         tm.startDemo()
