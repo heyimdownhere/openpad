@@ -460,6 +460,7 @@ class Controller(private val app: Application) {
         scope.launch {
             try {
                 tm.start()
+                if (now() < stopHoldUntil) return@launch // STOP came in between: never send a speed after it
                 tm.range.value?.let { target = it.min; touchedAt = now(); tm.setSpeed(it.min) }
             } catch (e: CommandException) {
                 startedAt = 0; refresh()
