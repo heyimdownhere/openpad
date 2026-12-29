@@ -31,8 +31,8 @@ android {
         applicationId = "app.openpad"
         minSdk = 33 // Android 13: modern Bluetooth APIs only
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.5.3"
+        versionCode = 20
+        versionName = "0.5.4"
     }
 
     signingConfigs {
