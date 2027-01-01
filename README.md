@@ -69,3 +69,7 @@ Anything added should keep the app easy to use one-handed while walking, small a
 
 Not affiliated with KingSmith. Personal use only. "WalkingPad" and "KS Fit" are trademarks of
 their respective owners.
+
+## Licence
+
+GPL-3.0. See [LICENSE](LICENSE).
